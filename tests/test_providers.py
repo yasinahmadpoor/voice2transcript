@@ -241,7 +241,8 @@ class ProviderTests(TestCase):
                 ),
                 "Transcript",
             )
-            client.assert_called_once_with(api_key="fake-private-provider-key")
+            client.assert_called_once()
+            self.assertEqual(client.call_args.kwargs["api_key"], "fake-private-provider-key")
         with patch.object(
             jobs.genai, "Client", side_effect=ValueError("fake-private-provider-key")
         ):
@@ -396,6 +397,9 @@ class ProviderQueueIntegrationTests(TransactionTestCase):
                         client.get(f"/jobs/{job_id}/result").text,
                         "SPEAKER_1: Synthetic provider result",
                     )
-                    sdk.assert_called_once_with(api_key="fake-queue-provider-key")
+                    sdk.assert_called_once()
+                    self.assertEqual(
+                        sdk.call_args.kwargs["api_key"], "fake-queue-provider-key"
+                    )
             finally:
                 runtime.stop_queue()

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from django.conf import settings
 from google import genai
 from google.genai import types
 
@@ -87,19 +88,31 @@ def execute_pipeline(
                 prompt,
                 **options,
             )
-        if selected.base_url:
-            api_key = selected.get_api_key()
-            if not api_key:
+        api_key = selected.get_api_key()
+        if not api_key:
+            if selected.base_url:
                 raise ProviderError(
                     "Add the custom Gemini provider's API key in admin."
                 )
-            client = genai.Client(
-                api_key=api_key,
-                http_options=types.HttpOptions(
-                    base_url=selected.base_url, api_version="v1beta", timeout=600_000
-                ),
-            )
-            try:
+            raise ProviderError("Add this Gemini provider's API key in admin.")
+
+        http_options = types.HttpOptions(
+            timeout=600_000,
+            retry_options=types.HttpRetryOptions(
+                attempts=3,
+                initial_delay=1.0,
+                max_delay=8.0,
+                jitter=1.0,
+                http_status_codes=[429, 503],
+            ),
+        )
+        if selected.base_url:
+            http_options.base_url = selected.base_url
+            http_options.api_version = "v1beta"
+        client = genai.Client(api_key=api_key, http_options=http_options)
+        options["concurrency"] = settings.GEMINI_CHUNK_CONCURRENCY
+        try:
+            if selected.base_url:
                 return transcribe_gemini_inline(
                     client,
                     input_path,
@@ -110,13 +123,6 @@ def execute_pipeline(
                     prompt,
                     **options,
                 )
-            finally:
-                client.close()
-        api_key = selected.get_api_key()
-        if not api_key:
-            raise ProviderError("Add this Gemini provider's API key in admin.")
-        client = genai.Client(api_key=api_key)
-        try:
             return run_transcription_pipeline_raw(
                 client=client,
                 input_path=input_path,

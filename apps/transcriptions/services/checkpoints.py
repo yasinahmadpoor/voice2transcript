@@ -3,8 +3,10 @@
 import hashlib
 import json
 import sqlite3
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import ContextVar
+from itertools import islice
 
 from .execution import JobCancelled
 
@@ -124,18 +126,66 @@ class ChunkCheckpoint:
         self.completed = completed
 
 
-def transcribe_chunks(chunks, transcribe, checkpoint=None):
+def transcribe_chunks(chunks, transcribe, checkpoint=None, *, concurrency=1):
+    saved = {}
     if checkpoint is not None:
         checkpoint.prepare(chunks)
+        saved = checkpoint.completed
+
     results = []
+    pending = []
     for index, (path, _offset) in enumerate(chunks):
+        text = saved.get(str(index))
+        results.append(text)
+        if text is None:
+            pending.append((index, path))
+
+    def check_active():
         if checkpoint is not None:
             with checkpoint.transaction():
                 pass
-        text = checkpoint.completed.get(str(index)) if checkpoint is not None else None
-        if text is None:
-            text = transcribe(path)
-            if checkpoint is not None:
-                checkpoint.save(index, text)
-        results.append(text)
+
+    def record(index, text):
+        if checkpoint is not None:
+            checkpoint.save(index, text)
+        results[index] = text
+
+    if concurrency > 1 and len(pending) > 1:
+        _transcribe_concurrently(
+            iter(pending), transcribe, min(concurrency, len(pending)), check_active, record
+        )
+    else:
+        for index, path in pending:
+            check_active()
+            record(index, transcribe(path))
     return "\n\n".join(results)
+
+
+def _transcribe_concurrently(pending, transcribe, concurrency, check_active, record):
+    # The coordinator owns checkpoint state. Threads only call the provider.
+    failure = None
+    in_flight = {}
+    with ThreadPoolExecutor(max_workers=concurrency) as executor:
+        while True:
+            if failure is None:
+                for index, path in islice(pending, concurrency - len(in_flight)):
+                    check_active()
+                    in_flight[executor.submit(transcribe, path)] = index
+            if not in_flight:
+                break
+
+            finished, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+            for future in finished:
+                index = in_flight.pop(future)
+                try:
+                    text = future.result()
+                except JobCancelled:
+                    raise
+                except Exception as exc:
+                    if failure is None:
+                        failure = exc
+                else:
+                    record(index, text)
+
+    if failure is not None:
+        raise failure

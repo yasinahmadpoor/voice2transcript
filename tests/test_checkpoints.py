@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.transcriptions.models import ModelProvider
 from apps.transcriptions.services import jobs, pipeline, providers
@@ -103,6 +104,55 @@ class CheckpointTests(unittest.TestCase):
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM job_checkpoints").fetchone()[0], 0
             )
+
+    def test_parallel_chunks_are_saved_as_they_finish_and_joined_in_audio_order(self):
+        checkpoint = self.checkpoint(self.context(self.queue._claim()))
+        second_saved = threading.Event()
+        coordinator = threading.get_ident()
+        original_save = checkpoint.save
+
+        def save(index, text):
+            self.assertEqual(threading.get_ident(), coordinator)
+            original_save(index, text)
+            if index == 1:
+                self.assertEqual(checkpoint.completed, {"1": "chunk1"})
+                second_saved.set()
+
+        def transcribe(path):
+            if path.stem == "chunk0":
+                self.assertTrue(second_saved.wait(3))
+            return path.stem
+
+        with patch.object(checkpoint, "save", side_effect=save):
+            result = transcribe_chunks(
+                self.chunks, transcribe, checkpoint, concurrency=2
+            )
+        self.assertEqual(result, "chunk0\n\nchunk1\n\nchunk2")
+
+    def test_parallel_failure_keeps_successful_chunks_for_sequential_resume(self):
+        checkpoint = self.checkpoint(self.context(self.queue._claim()))
+        checkpoint.prepare(self.chunks)
+        checkpoint.save(2, "chunk2")
+        in_flight = threading.Barrier(2, timeout=3)
+
+        def transcribe(path):
+            in_flight.wait()
+            if path.stem == "chunk0":
+                raise ValueError("Synthetic provider failure")
+            return path.stem
+
+        with self.assertRaisesRegex(ValueError, "Synthetic provider failure"):
+            transcribe_chunks(self.chunks, transcribe, checkpoint, concurrency=2)
+        self.assertEqual(checkpoint.completed, {"1": "chunk1", "2": "chunk2"})
+
+        restored = self.checkpoint(checkpoint.context)
+
+        def resume(path):
+            self.assertEqual(path, self.chunks[0][0])
+            return path.stem
+
+        result = transcribe_chunks(self.chunks, resume, restored, concurrency=1)
+        self.assertEqual(result, "chunk0\n\nchunk1\n\nchunk2")
 
     def test_all_saved_chunks_reassemble_after_parent_crash_without_provider_calls(
         self,
@@ -234,6 +284,7 @@ class CheckpointTests(unittest.TestCase):
 
 
 class ProviderCheckpointTests(TestCase):
+    @override_settings(GEMINI_CHUNK_CONCURRENCY=1)
     def test_all_adapters_resume_saved_chunks_and_allow_api_key_rotation(self):
         for kind, base_url in [
             ("openai", "https://audio.example/v1"),

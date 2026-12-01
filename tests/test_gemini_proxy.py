@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -132,12 +133,16 @@ class GeminiProxyTests(TestCase):
             parts = payload["contents"][0]["parts"]
             audio = next(part["inlineData"] for part in parts if "inlineData" in part)
             self.assertEqual(audio.get("mimeType", audio.get("mime_type")), "audio/wav")
-            self.assertEqual(base64.b64decode(audio["data"]), b"synthetic audio")
+            audio_bytes = base64.b64decode(audio["data"])
+            self.assertTrue(audio_bytes.startswith(b"synthetic audio "))
             self.assertFalse(any("fileData" in part for part in parts))
             text = next(part["text"] for part in parts if "text" in part)
             self.assertIn("Preferred spoken language hint: fa", text)
             requests.append(request)
-            value = response_text(request, len(requests))
+            index = int(audio_bytes.rsplit(b" ", 1)[1])
+            value = response_text(request, index)
+            if isinstance(value, httpx.Response):
+                return value
             return httpx.Response(
                 200,
                 json={
@@ -155,6 +160,14 @@ class GeminiProxyTests(TestCase):
             )
             return real_client(**kwargs)
 
+        def split_audio(path, length):
+            result = []
+            for index in range(1, chunks + 1):
+                chunk = path.with_name(f"chunk{index}.wav")
+                chunk.write_bytes(f"synthetic audio {index}".encode())
+                result.append((chunk, (index - 1) * 300))
+            return result
+
         with (
             patch.object(jobs.genai, "Client", side_effect=client),
             patch.object(
@@ -165,9 +178,7 @@ class GeminiProxyTests(TestCase):
             patch.object(
                 providers,
                 "split_wav",
-                side_effect=lambda path, length: [
-                    (path, index * 300) for index in range(chunks)
-                ],
+                side_effect=split_audio,
             ) as split,
         ):
             result = jobs.execute_pipeline(
@@ -185,11 +196,28 @@ class GeminiProxyTests(TestCase):
         return result, requests
 
     def test_real_sdk_uses_custom_url_inline_audio_and_preserves_chunk_order(self):
-        result, requests = self.proxy_audio(
-            lambda request, count: f"SPEAKER_1: chunk {count}", chunks=2
-        )
+        in_flight = threading.Barrier(2, timeout=3)
+
+        def respond(request, index):
+            in_flight.wait()
+            return f"SPEAKER_1: chunk {index}"
+
+        result, requests = self.proxy_audio(respond, chunks=2)
         self.assertEqual(result, "SPEAKER_1: chunk 1\n\nSPEAKER_1: chunk 2")
         self.assertEqual(len(requests), 2)
+
+    def test_real_sdk_retries_temporary_gemini_errors(self):
+        statuses = iter([429, 503])
+
+        def respond(request, index):
+            status = next(statuses, None)
+            if status is None:
+                return "Recovered transcript"
+            return httpx.Response(status, json={"error": {"code": status}})
+
+        result, requests = self.proxy_audio(respond)
+        self.assertEqual(result, "Recovered transcript")
+        self.assertEqual(len(requests), 3)
 
     def test_inline_fallback_after_empty_primary_and_no_splitting(self):
         result, requests = self.proxy_audio(

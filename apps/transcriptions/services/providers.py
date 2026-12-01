@@ -77,6 +77,8 @@ def transcribe_gemini_inline(
     fallback_model,
     prompt,
     checkpoint=None,
+    *,
+    concurrency=1,
 ):
     """Use generateContent alone so Gemini proxies need no Files API support."""
     effective_prompt = prompt.strip() or PROMPT_BASE
@@ -119,7 +121,7 @@ def transcribe_gemini_inline(
                 raise ProviderError("Gemini proxy returned no transcript text.")
             return text
 
-        return transcribe_chunks(chunks, transcribe, checkpoint)
+        return transcribe_chunks(chunks, transcribe, checkpoint, concurrency=concurrency)
 
 
 def _request_chunk(client, provider, path, model, language_hint, prompt):

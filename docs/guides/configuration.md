@@ -43,6 +43,10 @@ DJANGO_SETTINGS_MODULE=config.settings.production uv run --locked gunicorn confi
 
 You can also put `DJANGO_SETTINGS_MODULE` in `.env`. Leave it unset to use each entry point's default. Docker already sets it to production. When testing inside Docker, explicitly pass `--settings=config.settings.test` because the container environment otherwise selects production.
 
+## Gemini chunk concurrency
+
+`GEMINI_CHUNK_CONCURRENCY` sets the maximum number of chunks each active Gemini transcription can process at once. It defaults to `2` for both direct Gemini and Gemini proxies. Set it to `1` for sequential processing. With the default `TRANSCRIPTION_WORKERS=2`, two Gemini jobs can have up to four chunks in flight. Check the Gemini project's request and token limits before raising either setting. Restart the app after changing environment settings.
+
 ## Persistent data and secrets
 
 Development and production honor `JOB_DATA_DIR`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and `SECURE_COOKIES` as before. They use `./data` by default, including the existing `jobs.sqlite3` and persisted signing key. Docker keeps its existing mounted data volume. Choosing an environment does not create different accounts or automatically copy data between environments; set different `JOB_DATA_DIR` values if you want separate development and production data.

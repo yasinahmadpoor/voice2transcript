@@ -664,6 +664,8 @@ def run_transcription_pipeline_raw(
     fallback_model: str = DEFAULT_FALLBACK_MODEL,
     prompt: str = PROMPT_BASE,
     checkpoint=None,
+    *,
+    concurrency=1,
 ) -> str:
     from .checkpoints import transcribe_chunks
 
@@ -687,7 +689,7 @@ def run_transcription_pipeline_raw(
                 fallback_model=fallback_model,
                 prompt=prompt,
             )
-        return transcribe_chunks(chunks, transcribe, checkpoint)
+        return transcribe_chunks(chunks, transcribe, checkpoint, concurrency=concurrency)
 
 
 def write_outputs(prefix: Path, language: str, segments: List[Dict[str, Any]]) -> None:

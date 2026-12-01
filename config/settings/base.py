@@ -3,11 +3,21 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 from common.environment import load_env_defaults
 
 load_env_defaults()
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.getenv("JOB_DATA_DIR", str(BASE_DIR / "data"))).resolve()
+try:
+    GEMINI_CHUNK_CONCURRENCY = int(os.getenv("GEMINI_CHUNK_CONCURRENCY", "2"))
+except ValueError:
+    raise ImproperlyConfigured(
+        "GEMINI_CHUNK_CONCURRENCY must be a positive integer."
+    ) from None
+if GEMINI_CHUNK_CONCURRENCY < 1:
+    raise ImproperlyConfigured("GEMINI_CHUNK_CONCURRENCY must be a positive integer.")
 DEBUG = False
 ALLOWED_HOSTS = [
     host.strip()

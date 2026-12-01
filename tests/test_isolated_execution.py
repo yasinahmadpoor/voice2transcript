@@ -49,16 +49,21 @@ class IsolatedExecutionTests(unittest.TestCase):
             execution._terminate(process)
             process.stdout.close()
 
-    def test_cancel_terminates_one_provider_request_frees_slot_and_cleans_files(self):
+    def test_cancel_terminates_parallel_provider_requests_and_frees_slot(self):
         first_started = threading.Event()
+        first_requests = []
+        first_lock = threading.Lock()
         second_started = threading.Event()
         release = threading.Event()
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                if b"block-first" in body:
-                    first_started.set()
+                if self.path.endswith("/block-first:generateContent"):
+                    with first_lock:
+                        first_requests.append(self.path)
+                        if len(first_requests) == 2:
+                            first_started.set()
                     release.wait(30)
                 elif b"block-second" in body:
                     second_started.set()
@@ -105,6 +110,7 @@ class IsolatedExecutionTests(unittest.TestCase):
                     "DJANGO_SECRET_KEY": "isolated-execution-test-key",
                     "JOB_DATA_DIR": directory,
                     "APP_USERNAME": "",
+                    "GEMINI_CHUNK_CONCURRENCY": "2",
                 }
                 subprocess.run(
                     [sys.executable, "manage.py", "migrate", "--noinput"],
@@ -116,7 +122,9 @@ class IsolatedExecutionTests(unittest.TestCase):
                 provider_script = (
                     "import django; django.setup(); "
                     "from apps.transcriptions.models import ModelProvider; "
-                    f"ModelProvider.objects.create(name='Local test',kind='openai',base_url='http://127.0.0.1:{server.server_port}/v1',model='test')"
+                    f"ModelProvider.objects.create(name='Local test',kind='openai',base_url='http://127.0.0.1:{server.server_port}/v1',model='test'); "
+                    f"gemini = ModelProvider(name='Local Gemini',kind='gemini',base_url='http://127.0.0.1:{server.server_port}',model='test'); "
+                    "gemini.set_api_key('local-test-key'); gemini.save()"
                 )
                 subprocess.run(
                     [sys.executable, "-c", provider_script],
@@ -127,18 +135,18 @@ class IsolatedExecutionTests(unittest.TestCase):
                 )
                 queue = JobQueue(folder, jobs.run_pipeline, workers=2)
 
-                def enqueue(model):
+                def enqueue(model, *, parallel=False):
                     job_id = uuid4().hex
                     recording = queue.uploads / f"{job_id}.media"
                     with wave.open(str(recording), "wb") as audio:
                         audio.setnchannels(1)
                         audio.setsampwidth(2)
                         audio.setframerate(16000)
-                        audio.writeframes(b"\0\0" * 1600)
+                        audio.writeframes(b"\0\0" * (48_000 if parallel else 1600))
                     parameters = {
-                        "provider": "1",
+                        "provider": "2" if parallel else "1",
                         "model": model,
-                        "chunk_minutes": 0,
+                        "chunk_minutes": 1 / 60 if parallel else 0,
                         "language_hint": "",
                         "fallback_model": "",
                         "prompt": "Verbatim",
@@ -156,7 +164,7 @@ class IsolatedExecutionTests(unittest.TestCase):
                         execution.subprocess, "Popen", side_effect=capture_process
                     ),
                 ):
-                    first = enqueue("block-first")
+                    first = enqueue("block-first", parallel=True)
                     second = enqueue("block-second")
                     third = enqueue("quick-third")
                     queue.start()
@@ -192,6 +200,11 @@ class IsolatedExecutionTests(unittest.TestCase):
                         self.assertTrue(queue.get(second["id"], "owner")["interrupted"])
                         self.assertEqual(
                             queue.get(first["id"], "owner")["status"], "cancelled"
+                        )
+                        self.assertEqual(len(first_requests), 2)
+                        self.assertEqual(
+                            queue.get(first["id"], "owner")["progress"],
+                            {"completed_chunks": 0, "total_chunks": 3},
                         )
                         self.assertTrue(
                             all(process.poll() is not None for process, _ in processes)
