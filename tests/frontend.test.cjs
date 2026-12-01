@@ -407,14 +407,32 @@ test('tracks processing and completed states after a queued upload', async () =>
   const {get,setJobs} = await workspace();
   get('file-input').listeners.change({target:{files:[{name:'voice.wav',size:100}]}});
   await get('transcribe-form').listeners.submit({preventDefault(){}});
-  setJobs([{id:'job-1',filename:'voice.wav',status:'processing',created_at:1,started_at:Date.now()/1000,queue_position:0}]);
+  const started = Date.now() / 1000;
+  setJobs([{id:'job-1',filename:'voice.wav',status:'processing',created_at:1,started_at:started,queue_position:0}]);
   await get('refresh-jobs').listeners.click();
   assert.equal(get('processing-title').textContent, 'Finding the words…');
   assert.equal(get('delete-job').disabled, true);
-  setJobs([{id:'job-1',filename:'voice.wav',status:'completed',created_at:1,queue_position:0}]);
+  setJobs([{id:'job-1',filename:'voice.wav',status:'completed',created_at:1,started_at:started,finished_at:started+154,queue_position:0}]);
   await get('refresh-jobs').listeners.click();
   assert.equal(get('processing').hidden, true);
   assert.equal(get('transcript-text').value, 'SPEAKER_1: Test transcript');
+  assert.equal(get('transcript-status').textContent, 'Completed in 2m 34s · voice.wav');
+  assert.equal(get('jobs-list').children[0].children[1].textContent, 'Completed in 2m 34s');
+});
+
+test('shows saved processing times only for completed recordings with valid timestamps', async () => {
+  const { get } = await workspace({jobs:[
+    {id:'saved',filename:'saved.wav',status:'completed',created_at:1,started_at:120,finished_at:127},
+    {id:'quick',filename:'quick.wav',status:'completed',created_at:1,started_at:120,finished_at:120.5},
+    {id:'legacy',filename:'legacy.wav',status:'completed',created_at:1,started_at:null,finished_at:127},
+    {id:'reversed',filename:'reversed.wav',status:'completed',created_at:1,started_at:128,finished_at:127},
+    {id:'failed',filename:'failed.wav',status:'failed',created_at:1,started_at:120,finished_at:127},
+  ]});
+  assert.deepEqual(
+    get('jobs-list').children.map(row => row.children[1].textContent),
+    ['Completed in 7s', 'Completed in <1s', 'Completed', 'Completed', 'Failed'],
+  );
+  assert.equal(get('transcript-status').textContent, 'Completed in 7s · saved.wav');
 });
 
 test('shows interrupted jobs with retry and can remove a queued job', async () => {

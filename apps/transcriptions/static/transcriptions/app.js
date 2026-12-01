@@ -323,7 +323,18 @@ function stopPolling() {
 function labelFor(job) {
   if (job.status === 'queued') return `Queued · #${job.queue_position}`;
   if (job.interrupted && job.status === 'failed') return 'Interrupted';
-  return { processing: 'Processing', cancelling: 'Cancelling…', cancelled: 'Cancelled', completed: 'Completed', failed: 'Failed' }[job.status];
+  if (job.status === 'completed') {
+    const { started_at: startedAt, finished_at: finishedAt } = job;
+    if (!Number.isFinite(startedAt) || !Number.isFinite(finishedAt) || finishedAt < startedAt) {
+      return 'Completed';
+    }
+    const elapsed = Math.floor(finishedAt - startedAt);
+    if (elapsed === 0) return 'Completed in <1s';
+    const minutes = Math.floor(elapsed / 60);
+    const seconds = elapsed % 60;
+    return `Completed in ${minutes ? `${minutes}m ` : ''}${seconds}s`;
+  }
+  return { processing: 'Processing', cancelling: 'Cancelling…', cancelled: 'Cancelled', failed: 'Failed' }[job.status];
 }
 
 function renderHistory(jobs) {
