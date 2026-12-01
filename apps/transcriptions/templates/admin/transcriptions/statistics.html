@@ -1,0 +1,29 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+  <div id="content-main">
+    <div class="module">
+      <table>
+        <caption>Completed transcriptions</caption>
+        <tbody>
+          <tr><th scope="row">All time</th><td><strong>{{ total_completed }}</strong></td></tr>
+          <tr><th scope="row">Today</th><td><strong>{{ completed_today }}</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="module">
+      <table>
+        <caption>Daily completions · last 30 days · Tehran time</caption>
+        <thead><tr><th scope="col">Date</th><th scope="col">Completed</th></tr></thead>
+        <tbody>
+          {% for day, count in daily_counts %}
+            <tr>
+              <th scope="row"><time datetime="{{ day|date:'Y-m-d' }}">{{ day|date:"D, M j, Y" }}</time></th>
+              <td>{{ count }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endblock %}

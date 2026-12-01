@@ -75,6 +75,9 @@ class OwnershipMigrationTests(unittest.TestCase):
                 db.execute(
                     "UPDATE jobs SET status='completed', transcript='Saved transcript'"
                 )
+                db.execute(
+                    "UPDATE jobs SET finished_at=1760000000 WHERE owner='original-admin'"
+                )
                 before = db.execute(
                     "SELECT id,filename,settings,status,transcript,request_key FROM jobs ORDER BY sequence"
                 ).fetchall()
@@ -92,6 +95,13 @@ class OwnershipMigrationTests(unittest.TestCase):
                 stdout=subprocess.DEVNULL,
             )
             with sqlite3.connect(queue.database) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT COUNT(*), COUNT(finished_at), MAX(finished_at) "
+                        "FROM transcription_completions"
+                    ).fetchone(),
+                    (4, 1, 1760000000),
+                )
                 after = db.execute(
                     "SELECT id,filename,settings,status,transcript,request_key FROM jobs ORDER BY sequence"
                 ).fetchall()
@@ -128,6 +138,32 @@ class OwnershipMigrationTests(unittest.TestCase):
             self.assertTrue(check_password("original-administrator-password", admin[3]))
             self.assertEqual(len(queue.list(f"user:{admin[0]}")["jobs"]), 1)
             self.assertEqual(queue.list("future-user")["jobs"], [])
+
+            queue = JobQueue(Path(directory), lambda *args: "New transcript")
+            job_id = uuid4().hex
+            path = queue.uploads / f"{job_id}.media"
+            path.write_bytes(b"synthetic")
+            owner = f"user:{admin[0]}"
+            queue.enqueue(job_id, owner, "new.wav", path, settings)
+            queue._process(queue._claim())
+            job = queue.get(job_id, owner)
+            self.assertEqual(job["status"], "completed")
+            with sqlite3.connect(queue.database) as db:
+                db.execute("UPDATE jobs SET status='completed' WHERE id=?", (job_id,))
+            queue.delete(job_id, owner)
+            with sqlite3.connect(queue.database) as db:
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM transcription_completions").fetchone()[0],
+                    5,
+                )
+                self.assertEqual(
+                    db.execute(
+                        "SELECT COUNT(*) FROM transcription_completions WHERE finished_at=?",
+                        (job["finished_at"],),
+                    ).fetchone()[0],
+                    1,
+                )
+
             from django.core import signing
 
             decode = lambda data: signing.loads(

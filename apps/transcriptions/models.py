@@ -128,6 +128,14 @@ class TranscriptionSettings(models.Model):
         return settings.TRANSCRIPTION_CHUNK_CONCURRENCY if override is None else override
 
 
+class TranscriptionCompletion(models.Model):
+    finished_at = models.FloatField(null=True, db_index=True)
+
+    class Meta:
+        db_table = "transcription_completions"
+        verbose_name_plural = "transcription statistics"
+
+
 class JobCheckpoint(models.Model):
     job_id = models.CharField(max_length=32, primary_key=True)
     fingerprint = models.CharField(max_length=64)

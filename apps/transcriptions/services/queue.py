@@ -72,6 +72,19 @@ class JobQueue:
             )
             db.execute("CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner, sequence)")
             db.execute(SCHEMA)
+            # The Django migration owns the statistics table.
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcription_completions'"
+            ).fetchone():
+                db.execute("""
+                    CREATE TRIGGER IF NOT EXISTS record_transcription_completion
+                    AFTER UPDATE OF status ON jobs
+                    WHEN OLD.status <> 'completed' AND NEW.status = 'completed'
+                    BEGIN
+                        INSERT INTO transcription_completions (finished_at)
+                        VALUES (NEW.finished_at);
+                    END
+                """)
         self.database.chmod(0o600)
 
     @contextmanager

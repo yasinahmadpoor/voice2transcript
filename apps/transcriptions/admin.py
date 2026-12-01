@@ -1,28 +1,39 @@
 """Inspect jobs and use queue operations without editing live worker state."""
 
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, time, timedelta
 from threading import Lock
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect
+from django.template.response import TemplateResponse
 from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
 
 from apps.transcriptions.services.queue import JobConflict, JobNotFound, QueueFull
 
-from .models import ModelProvider, TranscriptionJob, TranscriptionSettings
+from .models import (
+    ModelProvider,
+    TranscriptionCompletion,
+    TranscriptionJob,
+    TranscriptionSettings,
+)
 from .forms import ModelProviderAdminForm
 from .services.runtime import get_queue
 from .services.connection_test import check_connection
 from .services.seeding import GEMINI_SEED_KEY
 
 _connection_test_lock = Lock()
+_statistics_timezone = ZoneInfo("Asia/Tehran")
 
 admin.site.site_header = "Voice to Transcript administration"
 admin.site.site_title = "Voice to Transcript"
@@ -170,6 +181,60 @@ class TranscriptionSettingsAdmin(admin.ModelAdmin):
     @admin.display(description="Active chunk concurrency")
     def active_chunk_concurrency(self, obj):
         return obj.chunk_concurrency or self.environment_default(obj)
+
+
+@admin.register(TranscriptionCompletion)
+class TranscriptionStatisticsAdmin(admin.ModelAdmin):
+    def get_urls(self):
+        return [
+            path(
+                "",
+                self.admin_site.admin_view(self.changelist_view),
+                name="web_transcriptioncompletion_changelist",
+            )
+        ]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @method_decorator(require_safe)
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        today = timezone.now().astimezone(_statistics_timezone).date()
+        days = [today - timedelta(days=offset) for offset in range(30)]
+        start = datetime.combine(days[-1], time.min, _statistics_timezone).timestamp()
+        end = datetime.combine(
+            today + timedelta(days=1), time.min, _statistics_timezone
+        ).timestamp()
+        completions = self.get_queryset(request)
+        with transaction.atomic():
+            total_completed = completions.count()
+            timestamps = completions.filter(
+                finished_at__gte=start, finished_at__lt=end
+            ).values_list("finished_at", flat=True)
+            counts = Counter(
+                datetime.fromtimestamp(timestamp, _statistics_timezone).date()
+                for timestamp in timestamps.iterator()
+            )
+        request.current_app = self.admin_site.name
+        return TemplateResponse(
+            request,
+            "admin/transcriptions/statistics.html",
+            {
+                **self.admin_site.each_context(request),
+                "title": "Transcription statistics",
+                "total_completed": total_completed,
+                "completed_today": counts[today],
+                "daily_counts": [(day, counts[day]) for day in days],
+            },
+        )
 
 
 @admin.register(TranscriptionJob)

@@ -280,6 +280,9 @@ class WSGITests(unittest.TestCase):
                             for job in json.loads(request("/jobs")[1])["jobs"]
                         )
                     )
+                    status, statistics, _ = request("/admin/web/transcriptioncompletion/")
+                    self.assertEqual(status, 200)
+                    self.assertRegex(statistics, rb"All time</th>\s*<td><strong>3</strong>")
                     alice = create_person("alice")
                     bob = create_person("bob")
                     alice_job = upload_for(alice, "alice-private.wav")
