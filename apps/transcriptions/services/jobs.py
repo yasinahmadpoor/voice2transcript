@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from django.conf import settings
 from google import genai
 from google.genai import types
 
@@ -56,8 +55,11 @@ def execute_pipeline(
     provider: str = "env",
     checkpoint_context=None,
 ) -> str:
+    from ..models import TranscriptionSettings
+
     try:
         selected = resolve_provider(provider)
+        options = {"concurrency": TranscriptionSettings.effective_chunk_concurrency()}
         checkpoint = (
             ChunkCheckpoint(
                 checkpoint_context,
@@ -76,7 +78,8 @@ def execute_pipeline(
             if checkpoint_context
             else None
         )
-        options = {"checkpoint": checkpoint} if checkpoint is not None else {}
+        if checkpoint is not None:
+            options["checkpoint"] = checkpoint
         if selected.kind == "openai":
             return transcribe_openai(
                 selected,
@@ -110,7 +113,6 @@ def execute_pipeline(
             http_options.base_url = selected.base_url
             http_options.api_version = "v1beta"
         client = genai.Client(api_key=api_key, http_options=http_options)
-        options["concurrency"] = settings.GEMINI_CHUNK_CONCURRENCY
         try:
             if selected.base_url:
                 return transcribe_gemini_inline(

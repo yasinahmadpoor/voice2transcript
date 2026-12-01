@@ -60,6 +60,7 @@ class ResumeProcessTests(unittest.TestCase):
                     "DJANGO_SECRET_KEY": "resume-process-test-key",
                     "JOB_DATA_DIR": directory,
                     "APP_USERNAME": "",
+                    "TRANSCRIPTION_CHUNK_CONCURRENCY": "2",
                 }
                 subprocess.run(
                     [sys.executable, "manage.py", "migrate", "--noinput"],
@@ -71,7 +72,8 @@ class ResumeProcessTests(unittest.TestCase):
 
                 def configure(create):
                     action = (
-                        f"ModelProvider.objects.create(name='Local',kind='openai',base_url='http://127.0.0.1:{server.server_port}/v1',model='test')"
+                        f"ModelProvider.objects.create(name='Local',kind='openai',base_url='http://127.0.0.1:{server.server_port}/v1',model='test'); "
+                        "TranscriptionSettings.objects.filter(pk=1).update(chunk_concurrency=1)"
                         if create
                         else f"ModelProvider.objects.update(base_url='http://127.0.0.1:{server.server_port}/changed/v1')"
                     )
@@ -79,7 +81,8 @@ class ResumeProcessTests(unittest.TestCase):
                         [
                             sys.executable,
                             "-c",
-                            "import django; django.setup(); from apps.transcriptions.models import ModelProvider; "
+                            "import django; django.setup(); "
+                            "from apps.transcriptions.models import ModelProvider, TranscriptionSettings; "
                             + action,
                         ],
                         cwd=root,

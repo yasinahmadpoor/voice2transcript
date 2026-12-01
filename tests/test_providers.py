@@ -3,6 +3,7 @@
 import json
 import re
 import tempfile
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -264,7 +265,41 @@ class ProviderTests(TestCase):
             else:
                 self.fail("Provider error was not raised")
 
-    def request_audio(self, response_factory):
+    @override_settings(TRANSCRIPTION_CHUNK_CONCURRENCY=3)
+    def test_admin_can_override_chunk_concurrency_and_restore_the_environment_default(self):
+        admin = get_user_model().objects.create_superuser("settings-admin")
+        client = Client()
+        client.force_login(admin)
+        url = "/admin/web/transcriptionsettings/1/change/"
+        self.assertContains(client.get(url), "Environment default")
+
+        def effective_concurrency():
+            with patch.object(jobs, "transcribe_openai", return_value="Transcript") as adapter:
+                jobs.execute_pipeline(
+                    Path("fake"), "model", 20, "fa", "", "Prompt", str(self.provider.pk)
+                )
+            return adapter.call_args.kwargs["concurrency"]
+
+        self.assertEqual(effective_concurrency(), 3)
+        self.assertEqual(client.post(url, {"chunk_concurrency": "1"}).status_code, 302)
+        self.assertEqual(effective_concurrency(), 1)
+        self.assertContains(
+            client.post(url, {"chunk_concurrency": "0"}),
+            "Ensure this value is greater than or equal to 1",
+        )
+        self.assertEqual(effective_concurrency(), 1)
+        self.assertEqual(client.post(url, {"chunk_concurrency": ""}).status_code, 302)
+        self.assertEqual(effective_concurrency(), 3)
+
+        staff = get_user_model().objects.create_user("settings-staff", is_staff=True)
+        staff.user_permissions.set(
+            Permission.objects.filter(content_type__model="transcriptionsettings")
+        )
+        client.force_login(staff)
+        self.assertEqual(client.post(url, {"chunk_concurrency": "2"}).status_code, 403)
+        self.assertEqual(effective_concurrency(), 3)
+
+    def request_audio(self, response_factory, *, chunk_count=1):
         requests = []
         original_client = httpx.Client
 
@@ -285,6 +320,14 @@ class ProviderTests(TestCase):
             self.assertFalse(kwargs["follow_redirects"])
             return original_client(transport=httpx.MockTransport(handle), **kwargs)
 
+        def split_audio(path, minutes):
+            chunks = []
+            for index in range(chunk_count):
+                chunk = path.with_name(f"part-{index}.wav")
+                chunk.write_bytes(b"fake wav")
+                chunks.append((chunk, index * 600))
+            return chunks
+
         with (
             patch.object(providers.httpx, "Client", side_effect=client),
             patch.object(
@@ -292,21 +335,32 @@ class ProviderTests(TestCase):
                 "convert_to_wav",
                 side_effect=lambda source, dest: dest.write_bytes(b"fake wav"),
             ),
-            patch.object(
-                providers, "split_wav", side_effect=lambda path, minutes: [(path, 0)]
-            ) as split,
+            patch.object(providers, "split_wav", side_effect=split_audio) as split,
         ):
-            text = providers.transcribe_openai(
-                self.provider,
+            text = jobs.execute_pipeline(
                 Path("fake"),
                 "audio-model",
                 20,
                 "fa",
                 "audio-fallback",
                 "Verbatim",
+                provider=str(self.provider.pk),
             )
             self.assertEqual(split.call_args.args[1], 10)
         return text, requests
+
+    @override_settings(TRANSCRIPTION_CHUNK_CONCURRENCY=2)
+    def test_compatible_provider_overlaps_chunk_requests_and_preserves_order(self):
+        in_flight = threading.Barrier(2, timeout=3)
+
+        def respond(request):
+            index = int(re.search(rb'filename="part-(\d+)\.wav"', request.read())[1])
+            in_flight.wait()
+            return httpx.Response(200, json={"text": f"Part {index}"})
+
+        text, requests = self.request_audio(respond, chunk_count=2)
+        self.assertEqual(text, "Part 0\n\nPart 1")
+        self.assertEqual(len(requests), 2)
 
     def test_compatible_multipart_and_empty_fallback(self):
         def respond(request):

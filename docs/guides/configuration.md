@@ -43,9 +43,13 @@ DJANGO_SETTINGS_MODULE=config.settings.production uv run --locked gunicorn confi
 
 You can also put `DJANGO_SETTINGS_MODULE` in `.env`. Leave it unset to use each entry point's default. Docker already sets it to production. When testing inside Docker, explicitly pass `--settings=config.settings.test` because the container environment otherwise selects production.
 
-## Gemini chunk concurrency
+## Transcription chunk concurrency
 
-`GEMINI_CHUNK_CONCURRENCY` sets the maximum number of chunks each active Gemini transcription can process at once. It defaults to `2` for both direct Gemini and Gemini proxies. Set it to `1` for sequential processing. With the default `TRANSCRIPTION_WORKERS=2`, two Gemini jobs can have up to four chunks in flight. Check the Gemini project's request and token limits before raising either setting. Restart the app after changing environment settings.
+`TRANSCRIPTION_CHUNK_CONCURRENCY` sets the default maximum number of chunks in flight per recording for all web transcription providers. It defaults to `2`. Set it to `1` for sequential processing. Existing deployments can use `GEMINI_CHUNK_CONCURRENCY` as a fallback when the new variable is unset. Restart the app after changing an environment variable.
+
+Superusers can override the default under **Administration → Transcription settings → Global transcription settings**. Changes apply when a job starts, including queued jobs and retries. Clear **Chunk concurrency** to use the environment default again.
+
+With `TRANSCRIPTION_WORKERS=2` and a chunk limit of `2`, up to four chunks can be in flight across the two recordings. Both jobs can share the same provider's request and token quotas.
 
 ## Persistent data and secrets
 

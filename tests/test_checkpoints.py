@@ -284,7 +284,7 @@ class CheckpointTests(unittest.TestCase):
 
 
 class ProviderCheckpointTests(TestCase):
-    @override_settings(GEMINI_CHUNK_CONCURRENCY=1)
+    @override_settings(TRANSCRIPTION_CHUNK_CONCURRENCY=1)
     def test_all_adapters_resume_saved_chunks_and_allow_api_key_rotation(self):
         for kind, base_url in [
             ("openai", "https://audio.example/v1"),

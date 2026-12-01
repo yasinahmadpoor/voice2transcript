@@ -86,6 +86,20 @@ print(json.dumps({
             self.assertFalse(settings["secure_session"])
             self.assertFalse(settings["secure_csrf"])
 
+    def test_chunk_concurrency_environment_precedence(self):
+        for variables, expected in (
+            ({}, 2),
+            ({"GEMINI_CHUNK_CONCURRENCY": "4"}, 4),
+            ({"TRANSCRIPTION_CHUNK_CONCURRENCY": "3", "GEMINI_CHUNK_CONCURRENCY": "4"}, 3),
+        ):
+            with (
+                self.subTest(variables=variables),
+                patch.dict(os.environ, variables, clear=True),
+                patch("common.environment.load_env_defaults"),
+            ):
+                settings = runpy.run_path(str(self.root / "config/settings/base.py"))
+                self.assertEqual(settings["TRANSCRIPTION_CHUNK_CONCURRENCY"], expected)
+
     def test_management_defaults_and_explicit_environment_override(self):
         for command, configured, expected in (
             ("check", None, "development"),

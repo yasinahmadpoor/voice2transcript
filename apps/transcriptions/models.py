@@ -1,8 +1,10 @@
-"""Django's read-only ORM mapping of the existing persistent queue table."""
+"""Django models for providers, transcription settings, and job records."""
 
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models, transaction
 
 from common.credentials import decrypt_credential, encrypt_credential
@@ -87,6 +89,43 @@ class ModelProvider(models.Model):
             type(self).objects.filter(is_default=True).update(is_default=False)
             type(self).objects.filter(pk=self.pk).update(is_default=True)
         self.is_default = True
+
+
+class TranscriptionSettings(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    chunk_concurrency = models.PositiveIntegerField(
+        blank=True,
+        null=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "Maximum chunks processed at once per recording for every provider. "
+            "Enter 1 for sequential processing or leave blank to use the environment default. "
+            "Changes apply as jobs start."
+        ),
+    )
+
+    class Meta:
+        verbose_name = "transcription settings"
+        verbose_name_plural = "transcription settings"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id=1),
+                name="transcription_settings_singleton",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(chunk_concurrency__isnull=True)
+                | models.Q(chunk_concurrency__gte=1),
+                name="transcription_chunk_concurrency_positive",
+            ),
+        ]
+
+    def __str__(self):
+        return "Global transcription settings"
+
+    @classmethod
+    def effective_chunk_concurrency(cls):
+        override = cls.objects.values_list("chunk_concurrency", flat=True).first()
+        return settings.TRANSCRIPTION_CHUNK_CONCURRENCY if override is None else override
 
 
 class JobCheckpoint(models.Model):

@@ -110,7 +110,7 @@ class IsolatedExecutionTests(unittest.TestCase):
                     "DJANGO_SECRET_KEY": "isolated-execution-test-key",
                     "JOB_DATA_DIR": directory,
                     "APP_USERNAME": "",
-                    "GEMINI_CHUNK_CONCURRENCY": "2",
+                    "TRANSCRIPTION_CHUNK_CONCURRENCY": "2",
                 }
                 subprocess.run(
                     [sys.executable, "manage.py", "migrate", "--noinput"],

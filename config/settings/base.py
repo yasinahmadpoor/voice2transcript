@@ -11,13 +11,20 @@ load_env_defaults()
 BASE_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.getenv("JOB_DATA_DIR", str(BASE_DIR / "data"))).resolve()
 try:
-    GEMINI_CHUNK_CONCURRENCY = int(os.getenv("GEMINI_CHUNK_CONCURRENCY", "2"))
+    TRANSCRIPTION_CHUNK_CONCURRENCY = int(
+        os.getenv(
+            "TRANSCRIPTION_CHUNK_CONCURRENCY",
+            os.getenv("GEMINI_CHUNK_CONCURRENCY", "2"),
+        )
+    )
 except ValueError:
     raise ImproperlyConfigured(
-        "GEMINI_CHUNK_CONCURRENCY must be a positive integer."
+        "TRANSCRIPTION_CHUNK_CONCURRENCY must be a positive integer."
     ) from None
-if GEMINI_CHUNK_CONCURRENCY < 1:
-    raise ImproperlyConfigured("GEMINI_CHUNK_CONCURRENCY must be a positive integer.")
+if TRANSCRIPTION_CHUNK_CONCURRENCY < 1:
+    raise ImproperlyConfigured(
+        "TRANSCRIPTION_CHUNK_CONCURRENCY must be a positive integer."
+    )
 DEBUG = False
 ALLOWED_HOSTS = [
     host.strip()

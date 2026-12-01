@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from threading import Lock
 
+from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.db.models import Q
@@ -15,8 +16,7 @@ from django.views.decorators.http import require_POST
 
 from apps.transcriptions.services.queue import JobConflict, JobNotFound, QueueFull
 
-from .models import TranscriptionJob
-from .models import ModelProvider
+from .models import ModelProvider, TranscriptionJob, TranscriptionSettings
 from .forms import ModelProviderAdminForm
 from .services.runtime import get_queue
 from .services.connection_test import check_connection
@@ -140,6 +140,36 @@ class ModelProviderAdmin(admin.ModelAdmin):
         self.message_user(
             request, "New transcriptions default to the saved Gemini provider."
         )
+
+
+@admin.register(TranscriptionSettings)
+class TranscriptionSettingsAdmin(admin.ModelAdmin):
+    list_display = ["__str__", "active_chunk_concurrency"]
+    fields = ["chunk_concurrency", "environment_default"]
+    readonly_fields = ["environment_default"]
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return request.user.is_superuser and not self.model.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Environment default")
+    def environment_default(self, obj):
+        return settings.TRANSCRIPTION_CHUNK_CONCURRENCY
+
+    @admin.display(description="Active chunk concurrency")
+    def active_chunk_concurrency(self, obj):
+        return obj.chunk_concurrency or self.environment_default(obj)
 
 
 @admin.register(TranscriptionJob)

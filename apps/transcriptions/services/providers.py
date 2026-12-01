@@ -163,6 +163,7 @@ def transcribe_openai(
     checkpoint=None,
     *,
     request_timeout=600,
+    concurrency=1,
 ):
     key = provider.get_api_key()
     headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -194,4 +195,4 @@ def transcribe_openai(
                     raise ProviderError("Provider returned no transcript text.")
                 return text
 
-            return transcribe_chunks(chunks, transcribe, checkpoint)
+            return transcribe_chunks(chunks, transcribe, checkpoint, concurrency=concurrency)
