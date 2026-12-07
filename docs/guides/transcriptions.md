@@ -19,8 +19,14 @@ characters), such as their role or name pronunciation. Empty rows are ignored;
 a description requires a name. Add or remove rows without editing a prompt.
 These hints apply to every recording in the batch.
 
-Leave **Advanced prompt** closed to use the default transcription instructions.
-Open it to change formatting or behavior. The app combines these instructions
+Leave **Advanced prompt** closed to use your saved instructions, or the application
+default if you have not saved any. Open it to change formatting or behavior.
+Click **Save instructions** to persist the text to your account across visits and
+devices (up to 20,000 characters, containing non-whitespace text). Unsaved changes
+apply only to the current batch. **Restore default** immediately clears the saved
+customization and restores the current application default without changing meeting,
+participant, or model settings. Users without a customization inherit future default
+prompt improvements. The app combines these instructions
 with meeting and participant context on the server. **Preview final prompt**
 shows that combined text without sending audio to a model or creating a job.
 Changing any prompt/context field invalidates the old preview. The selected
@@ -35,8 +41,9 @@ Select a recording in history and click **View saved meeting details** to read
 that snapshot. Viewing it does not replace the current form. Retry, resume,
 and restart use the saved instructions even after the form or application
 defaults change. Older recordings retain their original prompt and show no
-meeting or participant details. **Reset to API defaults** clears context and
-restores the default prompt. Signing out clears unsent context and previews;
+meeting or participant details. **Reset settings** clears context, restores model
+and language defaults, and reloads your saved instructions. Signing out clears
+unsent context, instruction drafts, and previews;
 unsubmitted context is not saved in browser storage.
 
 ## Background jobs and recovery

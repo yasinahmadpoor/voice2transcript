@@ -6,6 +6,7 @@ urlpatterns = [
     path("", views.frontend),
     path("health", views.health),
     path("transcription/defaults", views.defaults),
+    path("transcription/preferences", views.preferences),
     path("transcription/providers", views.providers),
     path("transcription/prompt-preview", views.prompt_preview),
     path("jobs", views.jobs),

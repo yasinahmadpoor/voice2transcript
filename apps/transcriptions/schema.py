@@ -6,6 +6,7 @@ from django.utils.html import format_html, format_html_join
 from common.http import methods
 
 from .defaults import transcription_defaults
+from .preferences import MAX_SAVED_PROMPT_LENGTH
 from .services.prompts import (
     MAX_MEETING_DESCRIPTION,
     MAX_PARTICIPANTS,
@@ -19,6 +20,11 @@ OPERATIONS = {
     "/auth/me": {"get": ("Read signed-in account", "200")},
     "/auth/logout": {"post": ("Revoke session", "204")},
     "/transcription/defaults": {"get": ("Read transcription defaults", "200")},
+    "/transcription/preferences": {
+        "get": ("Read personal transcription instructions", "200"),
+        "put": ("Save personal transcription instructions", "200"),
+        "delete": ("Restore application default instructions", "200"),
+    },
     "/transcription/providers": {
         "get": ("List enabled transcription providers", "200")
     },
@@ -68,6 +74,10 @@ def openapi(request):
         }
     properties["chunk_minutes"].update(minimum=0, maximum=120)
     properties["language_hint"]["maxLength"] = 100
+    properties["prompt"]["description"] = (
+        "Explicit instructions for this request. When omitted or empty, uses the signed-in "
+        "user's saved instructions, then the application default. Does not save preferences."
+    )
     properties["meeting_description"]["maxLength"] = MAX_MEETING_DESCRIPTION
     properties["participants"].update(
         maxItems=MAX_PARTICIPANTS, items={"$ref": "#/components/schemas/Participant"}
@@ -142,6 +152,35 @@ def openapi(request):
                         }
                     },
                 }
+            if path == "/transcription/preferences":
+                operation["responses"][status]["content"] = {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "prompt": {"type": "string"},
+                                "default_prompt": {"type": "string"},
+                                "is_custom": {"type": "boolean"},
+                                "max_prompt_length": {"type": "integer"},
+                            },
+                        }
+                    }
+                }
+                if method == "put":
+                    operation["requestBody"] = {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "required": ["prompt"],
+                            "additionalProperties": False,
+                            "properties": {"prompt": {
+                                "type": "string", "minLength": 1,
+                                "maxLength": MAX_SAVED_PROMPT_LENGTH,
+                                "description": "Instructions must contain non-whitespace text.",
+                            }},
+                        }}},
+                    }
+            if path == "/transcription/prompt-preview":
                 operation["responses"][status]["content"] = {
                     "application/json": {
                         "schema": {

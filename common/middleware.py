@@ -57,6 +57,7 @@ class RequestProtectionMiddleware:
             "/jobs",
             "/auth/me",
             "/transcription/defaults",
+            "/transcription/preferences",
             "/transcription/providers",
             "/transcription/prompt-preview",
         } or path.startswith("/jobs/"):

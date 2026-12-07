@@ -78,10 +78,18 @@
               <summary>Advanced prompt</summary>
               <div class="settings-fields">
                 <label for="prompt">Transcription instructions</label>
-                <textarea id="prompt" name="prompt" class="prompt-input" rows="8" required aria-describedby="prompt-help" data-transcription-setting></textarea>
-                <p id="prompt-help" class="field-help">The default instructions work with the fields above. Edit these to control format or behavior; meeting and participant details are added as context.</p>
-                <button id="preview-prompt" class="secondary-button" type="button">Preview final prompt</button>
+                <textarea id="prompt" name="prompt" class="prompt-input" rows="8" required dir="auto" aria-describedby="prompt-help prompt-save-status prompt-save-error" data-transcription-setting></textarea>
+                <div class="prompt-action-panel">
+                  <div class="prompt-actions" role="group" aria-label="Transcription instruction actions">
+                    <button id="save-prompt" class="prompt-action prompt-action-save" type="button">Save instructions</button>
+                    <button id="preview-prompt" class="prompt-action prompt-action-preview" type="button">Preview final prompt</button>
+                    <div class="prompt-restore-action"><button id="restore-prompt" class="prompt-action prompt-action-restore" type="button">Restore default</button></div>
+                  </div>
+                  <p id="prompt-save-status" class="prompt-action-status" role="status" aria-live="polite"></p>
+                </div>
+                <p id="prompt-save-error" class="error" role="alert" hidden></p>
                 <p id="prompt-preview-error" class="error" role="alert" hidden></p>
+                <p id="prompt-help" class="field-help">Edit these to control format or behavior; meeting and participant details are added as context. Save instructions to use them on future visits and devices. Unsaved edits apply only to this batch. Saved instructions allow up to 20,000 characters.</p>
                 <div id="prompt-preview" hidden><h3 class="context-label">Final prompt</h3><p class="field-help">This is the combined prompt the app will send. Providers may also receive the recording language hint.</p><pre id="prompt-preview-text" class="prompt-preview" dir="auto"></pre></div>
               </div>
             </details>
@@ -98,8 +106,8 @@
                 <label for="chunk-minutes">Chunk length (minutes)</label>
                 <input id="chunk-minutes" name="chunk_minutes" type="number" min="0" max="120" step="any" required aria-describedby="chunk-help" data-transcription-setting>
                 <p id="chunk-help" class="field-help">Split long recordings into chunks. Set 0 to disable splitting.</p>
-                <button id="reset-settings" class="secondary-button" type="button">Reset to API defaults</button>
-                <p class="field-help">Reset also clears meeting and participant details and restores the default prompt.</p>
+                <button id="reset-settings" class="secondary-button" type="button">Reset settings</button>
+                <p class="field-help">Reset restores model and language defaults, clears meeting and participant details, and reloads your saved instructions. Use Restore default above to clear your saved instructions.</p>
               </div>
             </details>
             <p id="upload-error" class="error" role="alert" hidden></p>

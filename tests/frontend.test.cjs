@@ -18,13 +18,15 @@ const defaults = {
   chunk_minutes: 20, language_hint: 'fa', prompt: 'Server transcription instructions.',
 };
 
-async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = null, onDelete = null, onPreview = null, onContext = null, onExport = null, theme = null } = {}) {
+async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = null, onDelete = null, onPreview = null, onContext = null, onExport = null, onPreference = null, personalPrompt = null, theme = null } = {}) {
   const elements = new Map();
   const timers = new Map();
   let timerId = 0;
   let elementId = 0;
   let serverJobs = structuredClone(jobs);
   let currentAccount = {username:'tester',user_id:42};
+  const preferences = new Map(personalPrompt === null ? [] : [[42, personalPrompt]]);
+  const preferenceRequests = [];
   const retryKeys = new Map();
   const uploadHeaders = [];
   const deletions = [];
@@ -87,6 +89,19 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
       if (url === '/auth/me') return { ok: true, json: async () => ({ ...currentAccount, max_upload_mb: 500 }) };
       if (url === '/auth/login') return {ok:true};
       if (url === '/transcription/defaults') return { ok: true, json: async () => defaults };
+      if (url === '/transcription/preferences') {
+        const method = options?.method || 'GET';
+        const accountId = currentAccount.user_id;
+        const body = options?.body ? JSON.parse(options.body) : null;
+        preferenceRequests.push({method, body, accountId});
+        if (onPreference) {
+          const response = await onPreference(method, body, options);
+          if (response) return response;
+        }
+        if (method === 'PUT') preferences.set(accountId, body.prompt);
+        if (method === 'DELETE') preferences.delete(accountId);
+        return {ok:true,json:async () => ({prompt:preferences.get(accountId) || defaults.prompt, default_prompt:defaults.prompt, is_custom:preferences.has(accountId), max_prompt_length:20000})};
+      }
       if (url === '/transcription/providers') return {ok:true,json:async () => ({providers:[{id:'3',name:'Gemini',model:defaults.model,fallback_model:defaults.fallback_model},{id:'7',name:'Custom audio',model:'custom-audio',fallback_model:''}]})};
       if (url === '/transcription/prompt-preview') { const body = JSON.parse(options.body); previews.push(body); return onPreview ? onPreview(body, options) : {ok:true,json:async () => ({effective_prompt:'Server-generated final prompt'})}; }
       if (url === '/auth/logout') return { ok: true };
@@ -142,8 +157,118 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   vm.runInContext(meetingSource, context);
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
-  return { get, inputs, requests, previews, contextRequests, exports, downloads, participants: () => get('participant-list').children.map(card => ({ name: card.children[2], description: card.children[4], remove: card.children[0].children[1] })), timers, storage, uploadHeaders, deletions, retries, jobs:() => serverJobs, setJobs: jobs => {serverJobs = structuredClone(jobs);}, setAccount: account => {currentAccount = account;} };
+  return { get, inputs, requests, previews, contextRequests, exports, downloads, preferenceRequests, preferences, participants: () => get('participant-list').children.map(card => ({ name: card.children[2], description: card.children[4], remove: card.children[0].children[1] })), timers, storage, uploadHeaders, deletions, retries, jobs:() => serverJobs, setJobs: jobs => {serverJobs = structuredClone(jobs);}, setAccount: account => {currentAccount = account;} };
 }
+
+test('personal instructions load, save explicitly, and settings reset uses the saved text', async () => {
+  const ui = await workspace({personalPrompt:'My saved instructions'});
+  assert.equal(ui.get('prompt').value, 'My saved instructions');
+  ui.get('prompt').value = '  New instructions\n'; ui.get('prompt').listeners.input();
+  assert.match(ui.get('prompt-save-status').textContent, /Unsaved/);
+  assert.equal(ui.preferences.get(42), 'My saved instructions');
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.preferences.get(42), '  New instructions\n');
+  assert.match(ui.get('prompt-save-status').textContent, /Saved/);
+  ui.get('prompt').value = 'One-off';
+  ui.get('reset-settings').listeners.click();
+  assert.equal(ui.get('prompt').value, '  New instructions\n');
+});
+
+test('restore default persists reset without changing meeting or model settings and clears preview', async () => {
+  const ui = await workspace({personalPrompt:'Personal'});
+  ui.get('meeting-description').value = 'Planning';
+  ui.get('model').value = 'custom-model';
+  await ui.get('preview-prompt').listeners.click();
+  await ui.get('restore-prompt').listeners.click();
+  assert.equal(ui.get('prompt').value, defaults.prompt);
+  assert.equal(ui.preferences.has(42), false);
+  assert.equal(ui.get('meeting-description').value, 'Planning');
+  assert.equal(ui.get('model').value, 'custom-model');
+  assert.equal(ui.get('prompt-preview').hidden, true);
+  assert.match(ui.get('prompt-save-status').textContent, /default/i);
+});
+
+test('save validation and server failures preserve both draft and saved instructions', async () => {
+  const ui = await workspace({personalPrompt:'Personal', onPreference: method => method === 'GET' ? null : {ok:false,status:500,json:async () => ({detail:'Save failed'})}});
+  ui.get('prompt').value = ' \n '; ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.preferenceRequests.filter(item => item.method === 'PUT').length, 0);
+  assert.equal(ui.get('prompt-save-error').hidden, false);
+  ui.get('prompt').value = 'x'.repeat(20001); ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.preferenceRequests.filter(item => item.method === 'PUT').length, 0);
+  ui.get('prompt').value = 'Draft'; ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.get('prompt').value, 'Draft');
+  assert.equal(ui.get('prompt-save-error').textContent, 'Save failed');
+  await ui.get('restore-prompt').listeners.click();
+  assert.equal(ui.get('prompt').value, 'Draft');
+  ui.get('reset-settings').listeners.click();
+  assert.equal(ui.get('prompt').value, 'Personal');
+});
+
+test('late saves preserve newer drafts and discard responses after account switch', async () => {
+  let finish;
+  const ui = await workspace({onPreference: method => method === 'PUT' ? new Promise(resolve => {finish = resolve;}) : null});
+  ui.get('prompt').value = 'Saving this'; ui.get('prompt').listeners.input();
+  const pending = ui.get('save-prompt').listeners.click();
+  assert.equal(ui.get('restore-prompt').disabled, true);
+  ui.get('prompt').value = 'Newer draft'; ui.get('prompt').listeners.input();
+  finish({ok:true,json:async () => ({prompt:'Saving this',default_prompt:defaults.prompt,is_custom:true,max_prompt_length:20000})});
+  await pending;
+  assert.equal(ui.get('prompt').value, 'Newer draft');
+  assert.match(ui.get('prompt-save-status').textContent, /Unsaved/);
+  const late = ui.get('save-prompt').listeners.click();
+  await ui.get('logout').listeners.click();
+  ui.setAccount({username:'other',user_id:99});
+  await ui.get('login-form').listeners.submit({preventDefault(){}});
+  finish({ok:true,json:async () => ({prompt:'Newer draft',default_prompt:defaults.prompt,is_custom:true,max_prompt_length:20000})});
+  await late;
+  assert.equal(ui.get('prompt').value, defaults.prompt);
+  assert.doesNotMatch(ui.get('prompt-save-status').textContent, /Saved/);
+});
+
+test('preference session expiry clears private drafts and returns to sign-in', async () => {
+  const ui = await workspace({personalPrompt:'Private',onPreference: method => method === 'GET' ? null : {ok:false,status:401,json:async () => ({detail:'Sign in'})}});
+  ui.get('prompt').value = 'Secret draft'; ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.get('workspace-view').hidden, true);
+  assert.equal(ui.get('prompt').value, '');
+  assert.equal(ui.get('prompt-save-error').textContent, '');
+});
+
+test('saved prompt length counts Unicode characters consistently with the API', async () => {
+  const ui = await workspace();
+  const prompt = '😀'.repeat(20000);
+  ui.get('prompt').value = prompt; ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.preferences.get(42), prompt);
+  assert.equal(ui.get('prompt-save-error').hidden, true);
+});
+
+test('late preference loading error cannot sign out a newly opened account', async () => {
+  let getCount = 0;
+  let finishError;
+  let errorStarted;
+  const started = new Promise(resolve => {errorStarted = resolve;});
+  const ui = await workspace({onPreference: method => {
+    if (method !== 'GET' || ++getCount !== 2) return null;
+    return {ok:false,status:500,json:() => {
+      errorStarted();
+      return new Promise(resolve => {finishError = resolve;});
+    }};
+  }});
+  const pendingLogin = ui.get('login-form').listeners.submit({preventDefault(){}});
+  await started;
+  await ui.get('logout').listeners.click();
+  ui.setAccount({username:'new-account',user_id:99});
+  await ui.get('login-form').listeners.submit({preventDefault(){}});
+  assert.equal(ui.get('workspace-view').hidden, false);
+  finishError({detail:'Old account loading error'});
+  await pendingLogin;
+  assert.equal(ui.get('workspace-view').hidden, false);
+  assert.equal(ui.get('username-label').textContent, 'new-account');
+});
 
 test('shared theme defaults to dark, toggles, and restores a saved preference', async () => {
   const { get, storage } = await workspace();

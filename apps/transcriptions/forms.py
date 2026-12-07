@@ -132,9 +132,11 @@ class TranscriptionForm(PromptContextForm):
     language_hint = forms.CharField(max_length=100, required=False, strip=False)
     fallback_model = forms.CharField(required=False, strip=False)
 
-    def __init__(self, data, files):
+    def __init__(self, data, files, *, default_prompt=None):
         selected = data.get("provider") if "provider" in data else None
         parameters = transcription_defaults(selected)
+        if default_prompt is not None:
+            parameters["prompt"] = default_prompt
         for name in parameters:
             if name in data:
                 value = data[name]

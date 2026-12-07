@@ -10,8 +10,14 @@ from django.utils.http import content_disposition_header
 
 from common.http import APIError, methods, validated
 
-from .defaults import API_DEFAULT_PROMPT, transcription_defaults
+from .defaults import transcription_defaults
 from .forms import PromptContextForm, TranscriptionForm, request_key
+from .models import UserTranscriptionPreferences
+from .preferences import (
+    MAX_SAVED_PROMPT_LENGTH,
+    effective_user_prompt,
+    preference_payload,
+)
 from .services.prompts import compose_prompt
 from .services.jobs import submit_recording
 from .services.runtime import get_queue
@@ -25,6 +31,35 @@ def frontend(request):
 @methods("GET")
 def defaults(request):
     return JsonResponse(transcription_defaults())
+
+
+@methods("GET", "PUT", "DELETE")
+def preferences(request):
+    if request.method == "PUT":
+        if request.content_type != "application/json":
+            raise APIError(422, "Send instructions as JSON with a prompt field.")
+        try:
+            data = json.loads(request.body)
+        except (ValueError, UnicodeDecodeError):
+            raise APIError(422, "Invalid JSON.") from None
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"prompt"}
+            or not isinstance(data["prompt"], str)
+        ):
+            raise APIError(422, "Expected a JSON object with a text prompt field.")
+        prompt = data["prompt"]
+        if not prompt.strip() or len(prompt) > MAX_SAVED_PROMPT_LENGTH:
+            raise APIError(
+                422,
+                f"Enter instructions containing text, up to {MAX_SAVED_PROMPT_LENGTH:,} characters.",
+            )
+        UserTranscriptionPreferences.objects.update_or_create(
+            user=request.user, defaults={"custom_prompt": prompt}
+        )
+    elif request.method == "DELETE":
+        UserTranscriptionPreferences.objects.filter(user=request.user).delete()
+    return JsonResponse(preference_payload(request.user))
 
 
 @methods("GET")
@@ -59,12 +94,12 @@ def prompt_preview(request):
             "Expected text prompt and meeting_description fields and a participants array.",
         )
     parameters = {
-        "prompt": API_DEFAULT_PROMPT,
+        "prompt": effective_user_prompt(request.user),
         "meeting_description": "",
         "participants": [],
     } | data
     if not parameters["prompt"]:
-        parameters["prompt"] = API_DEFAULT_PROMPT
+        parameters["prompt"] = effective_user_prompt(request.user)
     fields = validated(PromptContextForm(parameters))
     return JsonResponse({"effective_prompt": compose_prompt(**fields)})
 
@@ -202,7 +237,12 @@ def transcribe(request):
     job = queue.find_request(request.account, key) if key else None
     if job is None:
         queue.check_capacity()
-        parameters = validated(TranscriptionForm(request.POST, request.FILES))
+        parameters = validated(
+            TranscriptionForm(
+                request.POST, request.FILES,
+                default_prompt=effective_user_prompt(request.user),
+            )
+        )
         upload = parameters.pop("file")
         try:
             job = submit_recording(queue, request.account, upload, parameters, key)

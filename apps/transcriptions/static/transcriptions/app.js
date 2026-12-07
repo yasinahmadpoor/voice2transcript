@@ -10,6 +10,9 @@ let activeRequest = null;
 let toastTimer = null;
 let transcriptFilename = 'transcription.txt';
 let transcriptionDefaults = null;
+let promptPreferences = null;
+let promptPreferenceRequest = null;
+let promptPreferenceVersion = 0;
 let modelProviders = [];
 let pollTimer = null;
 let pollGeneration = 0;
@@ -34,13 +37,81 @@ const meetingContext = new MeetingContext(() => {
 });
 
 function resetSettings() {
-  if (!transcriptionDefaults) return;
+  if (!transcriptionDefaults || promptPreferenceRequest) return;
   for (const input of settingInputs) input.value = input.name === 'participants' ? JSON.stringify(transcriptionDefaults.participants) : transcriptionDefaults[input.name];
+  if (promptPreferences) $('prompt').value = promptPreferences.prompt;
   languageSelect.setValue($('language').value);
   meetingContext.reset(transcriptionDefaults.participants);
+  showError('prompt-save-error');
+  updatePromptControls();
 }
 
 $('reset-settings').addEventListener('click', resetSettings);
+
+function updatePromptControls(message = '') {
+  const pending = Boolean(promptPreferenceRequest);
+  const changed = Boolean(promptPreferences && $('prompt').value !== promptPreferences.prompt);
+  $('save-prompt').disabled = busy || pending || !promptPreferences || !changed;
+  $('restore-prompt').disabled = busy || pending || !promptPreferences || (!promptPreferences.is_custom && !changed);
+  $('reset-settings').disabled = busy || pending;
+  $('save-prompt').textContent = pending && promptPreferenceRequest.method === 'PUT' ? 'Saving…' : 'Save instructions';
+  $('restore-prompt').textContent = pending && promptPreferenceRequest.method === 'DELETE' ? 'Restoring…' : 'Restore default';
+  $('prompt-save-status').textContent = message || (changed ? 'Unsaved changes — used for this batch only.' : promptPreferences ? (promptPreferences.is_custom ? 'Saved instructions are used for future transcriptions.' : 'Using the application default instructions.') : '');
+}
+
+$('prompt').addEventListener('input', () => {
+  meetingContext.invalidatePreview();
+  showError('prompt-save-error');
+  updatePromptControls();
+});
+$('save-prompt').addEventListener('click', () => savePromptPreference('PUT'));
+$('restore-prompt').addEventListener('click', () => savePromptPreference('DELETE'));
+
+async function savePromptPreference(method) {
+  if (busy || promptPreferenceRequest || !promptPreferences) return;
+  const prompt = $('prompt').value;
+  showError('prompt-save-error');
+  if (method === 'PUT' && (!prompt.trim() || Array.from(prompt).length > promptPreferences.max_prompt_length)) {
+    showError('prompt-save-error', `Enter instructions containing text, up to ${promptPreferences.max_prompt_length.toLocaleString()} characters.`);
+    return;
+  }
+  const controller = new AbortController();
+  controller.method = method;
+  promptPreferenceRequest = controller;
+  const version = promptPreferenceVersion;
+  const current = () => version === promptPreferenceVersion && promptPreferenceRequest === controller;
+  let message = '';
+  updatePromptControls(method === 'PUT' ? 'Saving instructions…' : 'Restoring default instructions…');
+  try {
+    const response = await fetch('/transcription/preferences', {
+      method, signal: controller.signal,
+      ...(method === 'PUT' ? {headers: {'Content-Type': 'application/json'}, body: JSON.stringify({prompt})} : {}),
+    });
+    if (!current()) return;
+    if (response.status === 401) {
+      resetWorkspace();
+      showLogin('Your session has expired. Sign in again.');
+      return;
+    }
+    if (!response.ok) throw new Error(await errorMessage(response));
+    const data = await response.json();
+    if (!current()) return;
+    promptPreferences = data;
+    // Edits made while a request was pending remain a one-off draft.
+    if ($('prompt').value === prompt) {
+      $('prompt').value = data.prompt;
+      meetingContext.invalidatePreview();
+      message = method === 'PUT' ? 'Saved for future transcriptions.' : 'Default instructions restored for future transcriptions.';
+    }
+  } catch (error) {
+    if (current() && error.name !== 'AbortError') showError('prompt-save-error', error instanceof TypeError ? 'Cannot reach the server. Try again.' : error.message);
+  } finally {
+    if (current()) {
+      promptPreferenceRequest = null;
+      updatePromptControls(message);
+    }
+  }
+}
 
 $('provider').addEventListener('change', () => {
   const provider = modelProviders.find(item => item.id === $('provider').value);
@@ -84,18 +155,32 @@ async function openWorkspace() {
   const data = await response.json();
   // Clear recordings, previews, and transcript edits before showing an account.
   resetWorkspace();
+  const preferenceVersion = promptPreferenceVersion;
   const defaultsResponse = await fetch('/transcription/defaults');
   if (!defaultsResponse.ok) {
     showLogin(await errorMessage(defaultsResponse));
     return;
   }
   transcriptionDefaults = await defaultsResponse.json();
+  if (preferenceVersion !== promptPreferenceVersion) return;
+  const preferencesResponse = await fetch('/transcription/preferences');
+  if (preferenceVersion !== promptPreferenceVersion) return;
+  if (!preferencesResponse.ok) {
+    const message = await errorMessage(preferencesResponse);
+    if (preferenceVersion !== promptPreferenceVersion) return;
+    showLogin(message);
+    return;
+  }
+  const preferences = await preferencesResponse.json();
+  if (preferenceVersion !== promptPreferenceVersion) return;
+  promptPreferences = preferences;
   const providersResponse = await fetch('/transcription/providers');
   if (!providersResponse.ok) {
     showLogin(await errorMessage(providersResponse));
     return;
   }
   modelProviders = (await providersResponse.json()).providers;
+  if (preferenceVersion !== promptPreferenceVersion) return;
   $('provider').replaceChildren(...modelProviders.map(item => {
     const option = document.createElement('option');
     option.value = item.id;
@@ -292,7 +377,7 @@ function setBusy(value) {
   for (const input of settingInputs) input.disabled = value;
   languageSelect.setDisabled(value);
   meetingContext.setDisabled(value);
-  $('reset-settings').disabled = value;
+  updatePromptControls();
   $('dropzone').classList.toggle('disabled', value);
   renderFiles();
 }
@@ -695,6 +780,12 @@ $('transcribe-form').addEventListener('submit', async (event) => {
 });
 
 function resetWorkspace() {
+  ++promptPreferenceVersion;
+  promptPreferenceRequest?.abort();
+  promptPreferenceRequest = null;
+  promptPreferences = null;
+  transcriptionDefaults = null;
+  showError('prompt-save-error');
   resetExport();
   meetingContext.clear();
   $('meeting-description').value = '';

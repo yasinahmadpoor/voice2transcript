@@ -7,6 +7,9 @@
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /transcription/providers` | List enabled providers and public model defaults; requires login. |
+| `GET /transcription/preferences` | Read the signed-in user's effective instructions, application default, customization status, and saved-prompt length limit. |
+| `PUT /transcription/preferences` | Save personal instructions from JSON `{"prompt":"Your instructions"}`; requires login. |
+| `DELETE /transcription/preferences` | Clear personal instructions and return the current application default; requires login. |
 | `POST /transcription/prompt-preview` | Validate JSON prompt/context and return `effective_prompt`; requires login, makes no model call, and creates no job. |
 | `POST /jobs` | Save a multipart recording and settings; return HTTP 202 with job metadata and a `Location` status URL. |
 | `GET /jobs?limit=50` | List recent jobs and global queue counts; limit 1–100. |
@@ -33,6 +36,21 @@ The `prompt` field remains the original instructions. The app saves a compiled
 `effective_prompt` with each job; clients cannot supply or override this field.
 It is reused for every chunk and every retry/resume/restart. Empty context
 preserves the original prompt exactly, including for legacy jobs.
+
+For submission and preview, an explicit nonempty `prompt` takes precedence over
+the user's saved instructions, then the application default. An omitted or empty
+prompt uses that fallback chain. Supplying a prompt with a job or preview does not
+save it as a preference. `GET /transcription/defaults` still returns shared application
+defaults, independent of personal instructions.
+
+All three preference operations return
+`{"prompt":"...","default_prompt":"...","is_custom":true,"max_prompt_length":20000}`.
+Saving requires a JSON object containing only `prompt`, a string containing
+non-whitespace text of at most 20,000 characters. Text is preserved exactly.
+Invalid JSON, unknown fields, wrong types, empty instructions, or excessive length
+return HTTP 422 without changing saved instructions. Restoring defaults is
+idempotent. Preferences belong to the authenticated session's user; clients cannot
+select another user. Changes affect future jobs; retries keep their saved snapshot.
 
 Preview JSON accepts `prompt`, `meeting_description`, and a native `participants`
 array, with all three optional. The preview uses the same validation/composer as

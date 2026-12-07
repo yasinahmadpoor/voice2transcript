@@ -91,6 +91,11 @@ class ModelProvider(models.Model):
         self.is_default = True
 
 
+class UserTranscriptionPreferences(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    custom_prompt = models.TextField(blank=True, default="", max_length=20000)
+
+
 class TranscriptionSettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     chunk_concurrency = models.PositiveIntegerField(
