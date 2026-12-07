@@ -4,17 +4,20 @@ import os
 
 from django.db import transaction
 
-from ..models import ModelProvider
+from ..models import ModelProvider, TranscriptionSettings
 from .pipeline import DEFAULT_FALLBACK_MODEL, DEFAULT_MODEL
+from .providers import provider_change_lock
 
 GEMINI_SEED_KEY = "default-gemini"
 
 
 def seed_gemini_provider():
-    with transaction.atomic():
+    with provider_change_lock, transaction.atomic():
         existing = ModelProvider.objects.filter(seed_key=GEMINI_SEED_KEY).first()
         if existing is not None:
             return existing, False
+        if TranscriptionSettings.objects.filter(pk=1, gemini_seed_deleted=True).exists():
+            return None, False
         key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
         name = "Gemini"
         suffix = 1

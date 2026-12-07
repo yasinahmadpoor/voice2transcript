@@ -7,7 +7,7 @@ from ...services.seeding import seed_gemini_provider
 
 
 class Command(BaseCommand):
-    help = "Seed Gemini once, encrypting GEMINI_API_KEY or GOOGLE_API_KEY from the environment."
+    help = "Seed initial Gemini credentials unless the seeded provider was explicitly deleted in admin."
 
     def handle(self, *args, **options):
         try:
@@ -16,7 +16,9 @@ class Command(BaseCommand):
             raise CommandError(
                 "Cannot seed Gemini: check the initial provider configuration and API key format."
             ) from None
-        if not created:
+        if provider is None:
+            self.stdout.write("Seeded Gemini was deleted in admin; automatic recreation is disabled.")
+        elif not created:
             self.stdout.write(
                 "Gemini seed already exists; database settings were preserved."
             )

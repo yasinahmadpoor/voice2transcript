@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib import admin, messages
+from django.contrib.admin.actions import delete_selected as standard_delete_selected
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
@@ -31,6 +32,12 @@ from .forms import ModelProviderAdminForm
 from .services.runtime import get_queue
 from .services.connection_test import check_connection
 from .services.seeding import GEMINI_SEED_KEY
+from .services.providers import provider_change_lock, provider_write
+from .services.provider_deletion import (
+    ProviderDeletionError,
+    delete_providers,
+    provider_deletion_reason,
+)
 
 _connection_test_lock = Lock()
 _statistics_timezone = ZoneInfo("Asia/Tehran")
@@ -59,7 +66,7 @@ class ModelProviderAdmin(admin.ModelAdmin):
         "is_default",
         "seed_key",
     ]
-    actions = ["use_as_default", "use_seeded_gemini_default"]
+    actions = ["use_as_default", "use_seeded_gemini_default", "delete_selected"]
 
     def get_urls(self):
         return [
@@ -111,7 +118,39 @@ class ModelProviderAdmin(admin.ModelAdmin):
         return request.user.is_superuser
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        return request.user.is_superuser
+
+    def get_deleted_objects(self, objs, request):
+        deleted, model_count, permissions, protected = super().get_deleted_objects(objs, request)
+        for provider in objs:
+            reason = provider_deletion_reason(provider)
+            if reason:
+                protected.append(f"{provider.name}: {reason}")
+        return deleted, model_count, permissions, protected
+
+    def delete_model(self, request, obj):
+        delete_providers(self.model.objects.filter(pk=obj.pk))
+
+    def delete_queryset(self, request, queryset):
+        delete_providers(queryset)
+
+    def delete_view(self, request, object_id, extra_context=None):
+        # Keep the lock outside Django's deletion transaction through its commit.
+        context = provider_write() if request.method == "POST" else provider_change_lock
+        with context:
+            try:
+                return super().delete_view(request, object_id, extra_context)
+            except ProviderDeletionError as error:
+                self.message_user(request, str(error), messages.ERROR)
+                return redirect(reverse("admin:web_modelprovider_changelist"))
+
+    @admin.action(description="Delete selected model providers", permissions=["delete"])
+    def delete_selected(self, request, queryset):
+        try:
+            with provider_write():
+                return standard_delete_selected(self, request, queryset)
+        except ProviderDeletionError as error:
+            self.message_user(request, str(error), messages.ERROR)
 
     @admin.display(boolean=True, description="API key saved")
     def has_api_key(self, obj):
@@ -143,7 +182,7 @@ class ModelProviderAdmin(admin.ModelAdmin):
         if provider is None:
             self.message_user(
                 request,
-                "Seeded Gemini is unavailable. Run seed_providers and enable Gemini in admin.",
+                "Seeded Gemini is unavailable. Choose an enabled provider as default, or add a new Gemini provider in admin.",
                 messages.ERROR,
             )
             return

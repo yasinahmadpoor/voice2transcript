@@ -16,6 +16,7 @@ from .prompts import prompt_snapshot
 from .checkpoints import CheckpointMismatch, ChunkCheckpoint, current_checkpoint
 from .providers import (
     ProviderError,
+    provider_change_lock,
     resolve_provider,
     transcribe_gemini_inline,
     transcribe_openai,
@@ -168,14 +169,17 @@ def submit_recording(queue, username, upload, parameters, request_key=None):
         if size == 0:
             raise APIError(400, "The uploaded file is empty.")
         partial_path.replace(input_path)
-        job = queue.enqueue(
-            job_id,
-            username,
-            Path(upload.name).name,
-            input_path,
-            prompt_snapshot(parameters),
-            request_key,
-        )
+        with provider_change_lock:
+            if "provider" in parameters:
+                resolve_provider(parameters["provider"])
+            job = queue.enqueue(
+                job_id,
+                username,
+                Path(upload.name).name,
+                input_path,
+                prompt_snapshot(parameters),
+                request_key,
+            )
         enqueued = True
         if job["id"] != job_id:
             # A simultaneous retry may have committed the same key first.

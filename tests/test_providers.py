@@ -129,7 +129,7 @@ class ProviderTests(TestCase):
         edit = f"/admin/web/modelprovider/{provider.pk}/change/"
         self.assertEqual(
             client.get(f"/admin/web/modelprovider/{provider.pk}/delete/").status_code,
-            403,
+            200,
         )
         self.assertNotIn(b"admin-fake-secret", client.get(edit).content)
         self.assertNotIn(b'name="response_format"', client.get(edit).content)

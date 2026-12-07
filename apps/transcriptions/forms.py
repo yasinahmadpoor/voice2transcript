@@ -148,8 +148,7 @@ class TranscriptionForm(PromptContextForm):
         from .services.providers import resolve_provider
 
         value = self.cleaned_data["provider"]
-        resolve_provider(value)
-        return value
+        return str(resolve_provider(value).pk)
 
 
 def request_key(request):

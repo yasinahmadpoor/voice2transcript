@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models, transaction
+from django.db import models
 
 from common.credentials import decrypt_credential, encrypt_credential
 
@@ -83,7 +83,9 @@ class ModelProvider(models.Model):
         return decrypt_credential(self.api_key_encrypted)
 
     def make_default(self):
-        with transaction.atomic():
+        from .services.providers import provider_write
+
+        with provider_write():
             if not type(self).objects.filter(pk=self.pk, is_enabled=True).exists():
                 raise ValidationError("Choose an enabled provider.")
             type(self).objects.filter(is_default=True).update(is_default=False)
@@ -98,6 +100,7 @@ class UserTranscriptionPreferences(models.Model):
 
 class TranscriptionSettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    gemini_seed_deleted = models.BooleanField(default=False, editable=False)
     chunk_concurrency = models.PositiveIntegerField(
         blank=True,
         null=True,

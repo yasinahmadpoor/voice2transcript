@@ -3,6 +3,8 @@
 import json
 import re
 import tempfile
+from contextlib import contextmanager
+from threading import RLock
 from pathlib import Path
 
 import httpx
@@ -18,6 +20,26 @@ from .pipeline import (
     generate_transcription_response_raw,
     extract_response_text_exact,
 )
+
+# The embedded queue uses one serving process with concurrent request threads.
+# Serialize final enqueue, provider deletion, and default changes in that process.
+provider_change_lock = RLock()
+
+
+@contextmanager
+def provider_write(using="default"):
+    """Reserve SQLite's writer before reads, avoiding WAL read-to-write upgrades."""
+    from django.db import connections, transaction
+    from django.db.models import F
+    from ..models import TranscriptionSettings
+
+    with provider_change_lock, transaction.atomic(using=using):
+        if connections[using].vendor == "sqlite":
+            # A no-op UPDATE reserves the writer even if the singleton is absent.
+            TranscriptionSettings.objects.using(using).filter(pk=1).update(
+                gemini_seed_deleted=F("gemini_seed_deleted")
+            )
+        yield
 
 
 def resolve_provider(value=None):

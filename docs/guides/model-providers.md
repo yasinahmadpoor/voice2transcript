@@ -4,6 +4,25 @@
 
 Superusers can configure providers at **Django admin → Model providers**. Ordinary users can select enabled providers in the frontend's collapsed **Model settings** section.
 
+## Delete a provider
+
+Superusers can open a provider and choose **Delete**, or select providers in the
+list and use **Delete selected model providers**. Django shows a confirmation page
+before deletion. Bulk deletion is all-or-nothing.
+
+Choose another enabled default first when removing the current default. Providers
+needed by queued, running, or retryable recordings are protected; finish those jobs
+or remove the associated recordings through **Transcription jobs → Remove selected
+recordings and results** first. Completed transcript history is preserved when its
+provider is deleted. Failed/cancelled recordings whose source has expired do not
+prevent deletion.
+
+Deletion is permanent, including the original seeded Gemini entry. The service
+stores that explicit choice, so restarts and `seed_providers` will not recreate a
+seeded provider deleted through admin. You can still add a new Gemini provider
+manually and make it the default. The legacy `env`/CLI alias refers specifically
+to the seeded entry and is unavailable after that entry is deleted.
+
 ## Seed the initial Gemini provider
 
 After migrations, run:
