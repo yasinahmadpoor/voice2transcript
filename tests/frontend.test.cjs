@@ -18,7 +18,7 @@ const defaults = {
   chunk_minutes: 20, language_hint: 'fa', prompt: 'Server transcription instructions.',
 };
 
-async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = null, onDelete = null, onPreview = null, onContext = null, onExport = null, onPreference = null, personalPrompt = null, theme = null } = {}) {
+async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = null, onDelete = null, onPreview = null, onContext = null, onExport = null, onPreference = null, onResult = null, personalPrompt = null, reducedMotion = false, theme = null } = {}) {
   const elements = new Map();
   const timers = new Map();
   let timerId = 0;
@@ -40,7 +40,7 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
         id, value: '', hidden: false, disabled: false, scrollTop: 0, listeners: {},
         addEventListener(event, callback) { this.listeners[event] = callback; },
         classList: { toggle() {}, add() {}, remove() {} },
-        pause() {}, load() {}, focus() { this.focused = true; activeElement = this; }, select() {}, scrollIntoView() {},
+        pause() {}, load() {}, focus() { this.focused = true; activeElement = this; }, select() {}, scrollIntoView(options) { this.scrollOptions = options; this.scrollCount = (this.scrollCount || 0) + 1; },
         click() { if (this.download) downloads.push(this.download); },
         showModal() { this.open = true; },
         close() { this.open = false; this.listeners.close?.(); },
@@ -81,7 +81,7 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   const downloads = [];
   const context = vm.createContext({
     document: { readyState: 'complete', get activeElement() { return activeElement; }, getElementById: get, querySelectorAll: () => inputs, createElement: () => get(`created-${++elementId}`), documentElement: {dataset:{theme:'dark'}}, querySelector: () => get('theme-meta') },
-    window: { addEventListener() {} },
+    window: { addEventListener() {}, matchMedia: () => ({matches:reducedMotion}) },
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     FormData: MultipartData, Blob, AbortController, crypto:webcrypto,
     setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
@@ -130,7 +130,7 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
       if (!job) return { ok: false, status: 404, json: async () => ({detail:'Job not found.'}) };
       if (action === 'export') { const body = JSON.parse(options.body); exports.push({id,body}); return onExport ? onExport(job, options) : {ok:true,blob:async () => new Blob(['document'])}; }
       if (action === 'context') { contextRequests.push(id); return onContext ? onContext(job,options) : {ok:true,json:async () => job.context || {meeting_description:'',participants:[],prompt:'Original',effective_prompt:'Original'}}; }
-      if (action === 'result') return { ok: true, text: async () => job.transcript || 'SPEAKER_1: Test transcript' };
+      if (action === 'result') return onResult ? onResult(job) : { ok: true, text: async () => job.transcript || 'SPEAKER_1: Test transcript' };
       if (action === 'retry') {
         retries.push({id,options});
         if (options?.body && JSON.parse(options.body).restart) job.progress = {completed_chunks:0,total_chunks:0};
@@ -161,6 +161,122 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   await new Promise(resolve => setImmediate(resolve));
   return { get, inputs, requests, previews, contextRequests, exports, downloads, preferenceRequests, preferences, activeElement: () => activeElement, participants: () => get('participant-list').children.map(card => ({ name: card.children[2], description: card.children[4], remove: card.children[0].children[1] })), timers, storage, uploadHeaders, deletions, retries, jobs:() => serverJobs, setJobs: jobs => {serverJobs = structuredClone(jobs);}, setAccount: account => {currentAccount = account;} };
 }
+
+test('optional summaries follow context and model edits without exposing meeting text', async () => {
+  const ui = await workspace();
+  assert.equal(ui.get('meeting-context-summary').textContent, 'No meeting details added');
+  assert.equal(ui.get('instructions-summary').textContent, 'Application default');
+  assert.equal(ui.get('model-settings-summary').textContent, 'Gemini · server-primary');
+  ui.get('meeting-description').value = 'Confidential planning';
+  ui.get('meeting-description').listeners.input();
+  const row = ui.participants()[0];
+  row.name.value = 'Sara'; row.name.listeners.input();
+  assert.equal(ui.get('meeting-context-summary').textContent, 'Description added · 1 participant');
+  ui.get('model').value = 'edited-model'; ui.get('model').listeners.input();
+  assert.equal(ui.get('model-settings-summary').textContent, 'Gemini · edited-model');
+  ui.get('provider').value = '7'; ui.get('provider').listeners.change();
+  assert.equal(ui.get('model-settings-summary').textContent, 'Custom audio · custom-audio');
+  ui.get('reset-settings').listeners.click();
+  assert.equal(ui.get('meeting-context-summary').textContent, 'No meeting details added');
+  assert.equal(ui.get('model-settings-summary').textContent, 'Gemini · server-primary');
+});
+
+test('instruction summary distinguishes saved custom instructions from batch-only drafts', async () => {
+  const ui = await workspace({personalPrompt:'Personal instructions'});
+  assert.equal(ui.get('instructions-summary').textContent, 'Custom instructions saved');
+  ui.get('prompt').value = 'A draft'; ui.get('prompt').listeners.input();
+  assert.equal(ui.get('instructions-summary').textContent, 'Unsaved edits · this batch only');
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.get('instructions-summary').textContent, 'Custom instructions saved');
+  await ui.get('restore-prompt').listeners.click();
+  assert.equal(ui.get('instructions-summary').textContent, 'Application default');
+  await ui.get('logout').listeners.click();
+  assert.equal(ui.get('instructions-summary').textContent, '');
+  assert.equal(ui.get('model-settings-summary').textContent, '');
+});
+
+test('meeting validation reveals a collapsed section and preserves its values', async () => {
+  const ui = await workspace();
+  ui.get('meeting-context').open = false;
+  ui.get('meeting-description').value = 'Keep this context'; ui.get('meeting-description').listeners.input();
+  const row = ui.participants()[0];
+  row.description.value = 'A role without a name'; row.description.listeners.input();
+  await ui.get('preview-prompt').listeners.click();
+  assert.equal(ui.get('meeting-context').open, true);
+  assert.equal(ui.activeElement(), row.name);
+  assert.equal(ui.get('meeting-description').value, 'Keep this context');
+  assert.equal(row.description.value, 'A role without a name');
+});
+
+test('ready count follows valid selection and clearing the upload list', async () => {
+  const ui = await workspace();
+  assert.equal(ui.get('ready-files-summary').textContent, 'Choose recordings to begin');
+  ui.get('file-input').listeners.change({target:{files:[{name:'ready.wav',size:1024},{name:'empty.wav',size:0}]}});
+  assert.equal(ui.get('ready-files-summary').textContent, '1 recording ready');
+  ui.get('clear-files').listeners.click();
+  assert.equal(ui.get('ready-files-summary').textContent, 'Choose recordings to begin');
+});
+
+test('opening history reveals the result while initial loading and polling preserve position', async () => {
+  const jobs = [{id:'one',filename:'one.wav',status:'completed'},{id:'two',filename:'two.wav',status:'completed'}];
+  const ui = await workspace({jobs});
+  assert.equal(ui.get('transcript-panel').scrollCount || 0, 0);
+  await ui.get('refresh-jobs').listeners.click();
+  assert.equal(ui.get('transcript-panel').scrollCount || 0, 0);
+  await ui.get('jobs-list').children[1].listeners.click();
+  assert.equal(ui.activeElement(), ui.get('transcript-heading'));
+  assert.equal(ui.get('transcript-panel').scrollOptions.behavior, 'smooth');
+  const reduced = await workspace({jobs,reducedMotion:true});
+  await reduced.get('jobs-list').children[1].listeners.click();
+  assert.equal(reduced.get('transcript-panel').scrollOptions.behavior, 'instant');
+});
+
+test('a late explicit recording load cannot move focus after sign-out', async () => {
+  let finish;
+  const ui = await workspace({jobs:[{id:'one',filename:'one.wav',status:'completed'},{id:'two',filename:'two.wav',status:'completed'}],onResult: job => job.id === 'two' ? new Promise(resolve => {finish = resolve;}) : {ok:true,text:async () => 'First transcript'}});
+  const pending = ui.get('jobs-list').children[1].listeners.click();
+  await ui.get('logout').listeners.click();
+  finish({ok:true,text:async () => 'Late transcript'});
+  await pending;
+  assert.equal(ui.activeElement(), ui.get('username'));
+  assert.equal(ui.get('transcript-panel').scrollCount || 0, 0);
+  assert.equal(ui.get('transcript-text').value, '');
+});
+
+test('an obsolete A to B to A navigation cannot reclaim focus', async () => {
+  let finish;
+  let calls = 0;
+  const jobs = ['initial','A','B'].map(id => ({id,filename:`${id}.wav`,status:'completed'}));
+  const ui = await workspace({jobs,onResult: job => job.id === 'A' && ++calls === 1 ? new Promise(resolve => {finish=resolve;}) : {ok:true,text:async () => `Current ${job.id}`}});
+  const oldA = ui.get('jobs-list').children[1].listeners.click();
+  await ui.get('jobs-list').children[2].listeners.click();
+  await ui.get('jobs-list').children[1].listeners.click();
+  const scrolls = ui.get('transcript-panel').scrollCount;
+  ui.get('prompt').focus();
+  finish({ok:true,text:async () => 'Obsolete A'});
+  await oldA;
+  assert.equal(ui.activeElement() === ui.get('prompt'), true, 'Obsolete navigation must not steal focus');
+  assert.equal(ui.get('transcript-panel').scrollCount, scrolls);
+  assert.equal(ui.get('transcript-text').value, 'Current A');
+});
+
+test('batch View loads its recording while an unrelated polling result is pending', async () => {
+  let finish;
+  const ui = await workspace({jobs:[{id:'A',filename:'A.wav',status:'queued',queue_position:1}],onResult: () => new Promise(resolve => {finish=resolve;})});
+  ui.get('file-input').listeners.change({target:{files:[{name:'B.wav',size:100}]}});
+  await ui.get('transcribe-form').listeners.submit({preventDefault(){}});
+  await ui.get('jobs-list').children.find(row => row.children[0].textContent === 'A.wav').listeners.click();
+  ui.setJobs(ui.jobs().map(job => job.id === 'A' ? {...job,status:'completed'} : job));
+  const polling = ui.get('refresh-jobs').listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  const button = ui.get('file-list').children[0].children.find(child => child.textContent === 'View');
+  const viewing = button.listeners.click();
+  finish({ok:true,text:async () => 'Old polling result'});
+  await Promise.all([polling,viewing]);
+  assert.match(ui.get('transcript-status').textContent, /B\.wav/);
+  assert.equal(ui.get('processing').hidden, false);
+  assert.equal(ui.activeElement() === ui.get('transcript-heading'), true);
+});
 
 test('history status refresh preserves the keyboard-focused recording', async () => {
   const jobs = [{id:'first',filename:'First.wav',status:'queued',queue_position:1}, {id:'second',filename:'Second.wav',status:'queued',queue_position:2}];

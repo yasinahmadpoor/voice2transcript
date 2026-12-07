@@ -14,7 +14,10 @@ class MeetingContext {
     });
     this.get('preview-prompt').addEventListener('click', () => this.preview());
     for (const id of ['meeting-description', 'prompt']) {
-      this.get(id).addEventListener('input', () => this.invalidatePreview());
+      this.get(id).addEventListener('input', () => {
+        this.invalidatePreview();
+        if (id === 'meeting-description') this.updateSummary();
+      });
     }
     this.get('close-job-context').addEventListener('click', () => this.get('job-context-dialog').close());
     this.get('job-context-dialog').addEventListener('close', () => {
@@ -66,12 +69,22 @@ class MeetingContext {
     });
     this.get('participants-data').value = JSON.stringify(this.rows.map(row => ({ name: row.name.value, description: row.description.value })).filter(item => item.name.trim() || item.description.trim()));
     this.get('add-participant').disabled = this.disabled || this.rows.length >= 20;
+    this.updateSummary();
     this.invalidatePreview();
+  }
+
+  updateSummary() {
+    const parts = [];
+    if (this.get('meeting-description').value.trim()) parts.push('Description added');
+    const count = this.rows.filter(row => row.name.value.trim() || row.description.value.trim()).length;
+    if (count) parts.push(`${count} participant${count === 1 ? '' : 's'}`);
+    this.get('meeting-context-summary').textContent = parts.join(' · ') || 'No meeting details added';
   }
 
   validate() {
     const invalid = this.rows.find(row => !row.name.value.trim() && row.description.value.trim());
     if (invalid) {
+      this.get('meeting-context').open = true;
       invalid.name.focus();
       return 'Enter a name for each participant who has a description.';
     }

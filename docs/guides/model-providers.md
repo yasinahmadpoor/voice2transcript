@@ -2,7 +2,7 @@
 
 [Documentation index](../README.md)
 
-Superusers can configure providers at **Django admin → Model providers**. Ordinary users can select enabled providers in the frontend's collapsed **Transcription settings** section.
+Superusers can configure providers at **Django admin → Model providers**. Ordinary users can select enabled providers in the frontend's collapsed **Model settings** section.
 
 ## Seed the initial Gemini provider
 
@@ -101,7 +101,7 @@ Protocol tests use the real Gemini SDK with a mocked HTTP transport. Live Metis 
 
 ## Jobs and the frontend
 
-The provider dropdown appears under **Transcription settings**. Selecting a provider fills its model and fallback defaults; users can still edit those model names. Batch uploads use one snapshot of the selected settings for all files. **Reset to API defaults** restores the default provider and its models loaded when the page opened. Reload the page after an administrator changes provider configuration to refresh the catalog and defaults.
+The provider dropdown appears under **Model settings**. Selecting a provider fills its model and fallback defaults; users can still edit those model names. Its collapsed summary shows the current provider and model. Batch uploads use one snapshot of the selected settings for all files. **Reset settings** restores the default provider and its models loaded when the page opened, clears meeting context, and reloads your saved instructions. Reload the page after an administrator changes provider configuration to refresh the catalog and defaults.
 
 Each submitted job stores a provider ID with its transcription settings, never an API key. Switching the default does not reroute queued jobs or retries. Existing jobs without a provider ID, or with the old `env` ID, resolve to the seeded Gemini record. Their stored settings and checkpoint fingerprints remain unchanged. Editing a provider's connection details or key applies to subsequent executions of jobs assigned to that provider; key rotation does not require reuploading recordings. All providers share the same queue and concurrency limit.
 

@@ -6,20 +6,29 @@ A Django app that transcribes audio or video with Gemini and adds speaker labels
 
 The interface starts in dark mode. Use the theme button in the header to switch between dark and light; your choice is saved in the browser and applies to both the login page and workspace.
 
+On desktop, **New transcription** contains upload and setup controls in the left
+column. **Your transcript** and **Recent recordings** share an independent right
+column, so history stays directly below the result even when setup sections expand.
+On smaller screens the sections stack in setup, transcript, history order. Opening
+a recording from history or its uploaded-file **View** button brings the transcript
+heading into view. Automatic status refreshes preserve your position.
+
 Select or drop multiple audio/video files to create a batch. Review sizes, preview recordings, and remove individual files before submitting. Shared transcription settings are captured once for the batch. Files upload sequentially; each accepted file becomes a separate background job, while two transcriptions can run at once. The per-file size limit still applies.
 
 Each file shows its upload status. Invalid files are skipped, and failed files can be retried without resubmitting successful ones. If the queue fills or the connection drops, remaining uploads stop and can be retried later. Retry keys prevent duplicate jobs when a server response is lost. Clearing the upload list does not cancel jobs already submitted. Keep the page open until uploads finish; file selections and unsubmitted uploads are not preserved after refreshing or closing it.
 
 ## Meeting details and advanced instructions
 
-The optional **About the meeting** field accepts the topic, agenda, terminology,
+Under **Customize transcription**, expand **Meeting context** to add optional details.
+Its collapsed summary shows whether a description or participants have been added;
+collapsing the section preserves your entries. The **About the meeting** field accepts the topic, agenda, terminology,
 and background (up to 5,000 characters). Under **Participants**, add up to 20
 people, each with a name (100 characters) and an optional description (1,000
 characters), such as their role or name pronunciation. Empty rows are ignored;
 a description requires a name. Add or remove rows without editing a prompt.
 These hints apply to every recording in the batch.
 
-Leave **Advanced prompt** closed to use your saved instructions, or the application
+Leave **Transcription instructions** closed to use your saved instructions, or the application
 default if you have not saved any. Open it to change formatting or behavior.
 Click **Save instructions** to persist the text to your account across visits and
 devices (up to 20,000 characters, containing non-whitespace text). Unsaved changes
@@ -35,6 +44,12 @@ existing adapter. Context supplies hints rather than replacing the recording:
 the instructions ask for names only when supported by the audio and generic
 `SPEAKER_1`, `SPEAKER_2` labels otherwise. They do not verify speaker identity.
 Provider support for following prompts and speaker labeling varies.
+
+The instructions summary distinguishes application defaults, saved custom
+instructions, and unsaved batch-only edits. **Model settings** summarizes the
+selected provider and model. The ready count above **Transcribe** excludes invalid
+or already submitted recordings. Validation opens the relevant optional section
+before focusing a field that needs correction.
 
 Each job saves the original fields, original prompt, and combined prompt once.
 Select a recording in history and click **View saved meeting details** to read

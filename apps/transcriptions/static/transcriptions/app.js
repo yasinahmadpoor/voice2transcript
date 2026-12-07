@@ -22,6 +22,7 @@ let selectedJobId = null;
 let selectedJob = null;
 let loadedResultId = null;
 let selectionGeneration = 0;
+let navigationGeneration = 0;
 let recentJobs = [];
 let historySignature = '';
 let refreshTask = null;
@@ -45,6 +46,7 @@ function resetSettings() {
   showError('prompt-save-error');
   $('prompt').removeAttribute('aria-invalid');
   updatePromptControls();
+  updateModelSummary();
 }
 
 $('reset-settings').addEventListener('click', resetSettings);
@@ -58,6 +60,7 @@ function updatePromptControls(message = '') {
   $('save-prompt').textContent = pending && promptPreferenceRequest.method === 'PUT' ? 'Saving…' : 'Save instructions';
   $('restore-prompt').textContent = pending && promptPreferenceRequest.method === 'DELETE' ? 'Restoring…' : 'Restore default';
   $('prompt-save-status').textContent = message || (changed ? 'Unsaved changes — used for this batch only.' : promptPreferences ? (promptPreferences.is_custom ? 'Saved instructions are used for future transcriptions.' : 'Using the application default instructions.') : '');
+  $('instructions-summary').textContent = !promptPreferences ? '' : changed ? 'Unsaved edits · this batch only' : promptPreferences.is_custom ? 'Custom instructions saved' : 'Application default';
 }
 
 $('prompt').addEventListener('input', () => {
@@ -76,6 +79,7 @@ async function savePromptPreference(method) {
   if (method === 'PUT' && (!prompt.trim() || Array.from(prompt).length > promptPreferences.max_prompt_length)) {
     showError('prompt-save-error', `Enter instructions containing text, up to ${promptPreferences.max_prompt_length.toLocaleString()} characters.`);
     $('prompt').setAttribute('aria-invalid', 'true');
+    $('advanced-prompt').open = true;
     $('prompt').focus();
     return;
   }
@@ -123,7 +127,19 @@ $('provider').addEventListener('change', () => {
   if (!provider) return;
   $('model').value = provider.model;
   $('fallback-model').value = provider.fallback_model;
+  updateModelSummary();
 });
+
+function updateModelSummary() {
+  const provider = modelProviders.find(item => item.id === $('provider').value);
+  $('model-settings-summary').textContent = `${provider?.name || 'Choose a provider'} · ${$('model').value.trim() || 'Choose a model'}`;
+}
+
+$('model').addEventListener('input', updateModelSummary);
+$('transcribe-form').addEventListener('invalid', event => {
+  const section = event.target.closest('details');
+  if (section) section.open = true;
+}, true);
 
 function showError(id, message = '') {
   $(id).textContent = message;
@@ -264,6 +280,7 @@ function pendingFiles() {
 
 function updateUploadButton() {
   const count = pendingFiles().length;
+  $('ready-files-summary').textContent = busy ? 'Uploading your batch…' : count ? `${count} recording${count === 1 ? '' : 's'} ready` : selectedFiles.length === 0 ? 'Choose recordings to begin' : selectedFiles.every(entry => entry.status === 'accepted') ? 'All recordings submitted' : 'No recordings ready · review the selected files';
   $('transcribe-button').disabled = busy || count === 0;
   if (busy) return;
   const retry = count > 0 && pendingFiles().every(entry => entry.status === 'failed');
@@ -304,11 +321,7 @@ function renderFiles() {
       view.className = 'secondary-button';
       view.textContent = 'View';
       view.setAttribute('aria-label', `View job for ${entry.name}`);
-      view.addEventListener('click', () => {
-        selectedJobId = entry.jobId;
-        savedJob(entry.jobId);
-        refreshJobs().catch(error => showError('jobs-error', error.message));
-      });
+      view.addEventListener('click', () => openRecording(entry.jobId));
       row.append(view);
     } else if (entry.file && entry.status !== 'invalid') {
       const preview = document.createElement('button');
@@ -458,17 +471,41 @@ function renderHistory(jobs) {
     status.textContent = labelFor(job) + (progress?.total_chunks > 0 ? ` · ${progress.completed_chunks}/${progress.total_chunks} chunks` : '');
     status.setAttribute('data-status', job.status);
     row.append(name, status);
-    row.addEventListener('click', () => {
-      selectedJobId = job.id;
-      savedJob(job.id);
-      renderHistory(recentJobs);
-      viewJob(job).catch(error => showError('jobs-error', error.message));
-    });
+    row.addEventListener('click', () => openRecording(job.id, job));
     $('jobs-list').append(row);
     if (job.id === focusedJobId) focusedRow = row;
   }
   $('jobs-list').scrollTop = scrollTop;
   focusedRow?.focus({preventScroll:true});
+}
+
+async function openRecording(jobId, job = null) {
+  const generation = pollGeneration;
+  const navigation = ++navigationGeneration;
+  const current = () => generation === pollGeneration && navigation === navigationGeneration && signedIn && selectedJobId === jobId;
+  selectedJobId = jobId;
+  savedJob(jobId);
+  renderHistory(recentJobs);
+  try {
+    if (!job) {
+      // Load the requested recording directly; a shared poll may be loading another result.
+      const response = await fetch(`/jobs/${encodeURIComponent(jobId)}`);
+      if (!current()) return;
+      if (!response.ok) throw new Error(await errorMessage(response));
+      job = await response.json();
+    }
+    if (!current()) return;
+    await viewJob(job);
+    revealTranscript(jobId, generation, navigation);
+  } catch (error) {
+    if (current()) showError('jobs-error', error.message);
+  }
+}
+
+function revealTranscript(jobId, generation, navigation) {
+  if (generation !== pollGeneration || navigation !== navigationGeneration || !signedIn || selectedJobId !== jobId || selectedJob?.id !== jobId) return;
+  $('transcript-heading').focus({preventScroll:true});
+  $('transcript-panel').scrollIntoView({block:'start', behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
 }
 
 async function viewJob(job) {
@@ -801,6 +838,7 @@ $('transcribe-form').addEventListener('submit', async (event) => {
 });
 
 function resetWorkspace() {
+  ++navigationGeneration;
   ++promptPreferenceVersion;
   promptPreferenceRequest?.abort();
   promptPreferenceRequest = null;
@@ -809,10 +847,13 @@ function resetWorkspace() {
   showError('prompt-save-error');
   $('prompt').removeAttribute('aria-invalid');
   resetExport();
-  meetingContext.clear();
   $('meeting-description').value = '';
+  meetingContext.clear();
   $('prompt').value = '';
   $('advanced-prompt').open = false;
+  $('meeting-context').open = false;
+  $('model-settings').open = false;
+  $('model-settings-summary').textContent = '';
   deletionInFlight = null;
   pendingDeletion = null;
   if ($('delete-dialog').open) $('delete-dialog').close();
