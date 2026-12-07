@@ -23,6 +23,7 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   const timers = new Map();
   let timerId = 0;
   let elementId = 0;
+  let activeElement = null;
   let serverJobs = structuredClone(jobs);
   let currentAccount = {username:'tester',user_id:42};
   const preferences = new Map(personalPrompt === null ? [] : [[42, personalPrompt]]);
@@ -36,19 +37,20 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   function get(id) {
     if (!elements.has(id)) {
       elements.set(id, {
-        id, value: '', hidden: false, disabled: false, listeners: {},
+        id, value: '', hidden: false, disabled: false, scrollTop: 0, listeners: {},
         addEventListener(event, callback) { this.listeners[event] = callback; },
         classList: { toggle() {}, add() {}, remove() {} },
-        pause() {}, load() {}, focus() { this.focused = true; }, select() {}, scrollIntoView() {},
+        pause() {}, load() {}, focus() { this.focused = true; activeElement = this; }, select() {}, scrollIntoView() {},
         click() { if (this.download) downloads.push(this.download); },
         showModal() { this.open = true; },
         close() { this.open = false; this.listeners.close?.(); },
         removeAttribute(name) { delete this.attributes[name]; },
         attributes: {},
         setAttribute(name, value) { this.attributes[name] = String(value); },
+        getAttribute(name) { return this.attributes[name] ?? null; },
         children: [],
         append(...children) { this.children.push(...children); },
-        replaceChildren(...children) { this.children = children; },
+        replaceChildren(...children) { this.children = children; this.scrollTop = 0; },
       });
     }
     return elements.get(id);
@@ -78,7 +80,7 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   const exports = [];
   const downloads = [];
   const context = vm.createContext({
-    document: { readyState: 'complete', getElementById: get, querySelectorAll: () => inputs, createElement: () => get(`created-${++elementId}`), documentElement: {dataset:{theme:'dark'}}, querySelector: () => get('theme-meta') },
+    document: { readyState: 'complete', get activeElement() { return activeElement; }, getElementById: get, querySelectorAll: () => inputs, createElement: () => get(`created-${++elementId}`), documentElement: {dataset:{theme:'dark'}}, querySelector: () => get('theme-meta') },
     window: { addEventListener() {} },
     localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     FormData: MultipartData, Blob, AbortController, crypto:webcrypto,
@@ -157,8 +159,68 @@ async function workspace({ jobs = [], saved = null, onUpload = null, onCancel = 
   vm.runInContext(meetingSource, context);
   vm.runInContext(source, context);
   await new Promise(resolve => setImmediate(resolve));
-  return { get, inputs, requests, previews, contextRequests, exports, downloads, preferenceRequests, preferences, participants: () => get('participant-list').children.map(card => ({ name: card.children[2], description: card.children[4], remove: card.children[0].children[1] })), timers, storage, uploadHeaders, deletions, retries, jobs:() => serverJobs, setJobs: jobs => {serverJobs = structuredClone(jobs);}, setAccount: account => {currentAccount = account;} };
+  return { get, inputs, requests, previews, contextRequests, exports, downloads, preferenceRequests, preferences, activeElement: () => activeElement, participants: () => get('participant-list').children.map(card => ({ name: card.children[2], description: card.children[4], remove: card.children[0].children[1] })), timers, storage, uploadHeaders, deletions, retries, jobs:() => serverJobs, setJobs: jobs => {serverJobs = structuredClone(jobs);}, setAccount: account => {currentAccount = account;} };
 }
+
+test('history status refresh preserves the keyboard-focused recording', async () => {
+  const jobs = [{id:'first',filename:'First.wav',status:'queued',queue_position:1}, {id:'second',filename:'Second.wav',status:'queued',queue_position:2}];
+  const ui = await workspace({jobs});
+  ui.get('jobs-list').children[1].focus();
+  ui.get('jobs-list').scrollTop = 150;
+  ui.setJobs(jobs.map(job => ({...job,queue_position:job.queue_position+1})));
+  await ui.get('refresh-jobs').listeners.click();
+  assert.equal(ui.activeElement(), ui.get('jobs-list').children[1]);
+  assert.equal(ui.get('jobs-list').scrollTop, 150, 'Refresh must preserve the visible history position');
+  ui.get('prompt').focus();
+  ui.setJobs(jobs);
+  await ui.get('refresh-jobs').listeners.click();
+  assert.equal(ui.activeElement(), ui.get('prompt'), 'Polling must not steal focus from another control');
+});
+
+test('upload validation displays actionable API field errors', async () => {
+  const ui = await workspace({onUpload: async () => ({ok:false,status:422,json:async () => ({detail:[{loc:['body','model'],msg:'Choose an enabled model.'},{loc:['body','chunk_minutes'],msg:'Use a chunk length between 0 and 120.'}]})})});
+  ui.get('file-input').listeners.change({target:{files:[{name:'meeting.wav',size:1024}]}});
+  await ui.get('transcribe-form').listeners.submit({preventDefault(){}});
+  const row = ui.get('file-list').children[0];
+  assert.equal(row.children[0].children[2].textContent, 'Choose an enabled model. Use a chunk length between 0 and 120.');
+});
+
+test('invalid saved instructions focus and identify the field until edited', async () => {
+  const ui = await workspace();
+  ui.get('prompt').value = '   '; ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  assert.equal(ui.activeElement(), ui.get('prompt'));
+  assert.equal(ui.get('prompt').getAttribute('aria-invalid'), 'true');
+  ui.get('prompt').value = 'Valid instructions'; ui.get('prompt').listeners.input();
+  assert.notEqual(ui.get('prompt').getAttribute('aria-invalid'), 'true');
+  ui.get('prompt').value = '   '; ui.get('prompt').listeners.input();
+  await ui.get('save-prompt').listeners.click();
+  await ui.get('restore-prompt').listeners.click();
+  assert.notEqual(ui.get('prompt').getAttribute('aria-invalid'), 'true', 'Restoring valid instructions clears the old error state');
+});
+
+test('completed progress does not recommend resume and processing leaves status announcements available', async () => {
+  const job = {id:'done',filename:'meeting.wav',status:'completed',progress:{completed_chunks:5,total_chunks:5}};
+  const ui = await workspace({jobs:[job]});
+  assert.equal(ui.get('chunk-progress').textContent, '5 of 5 chunks completed.');
+  ui.setJobs([{...job,status:'processing',progress:{completed_chunks:2,total_chunks:5}}]);
+  await ui.get('refresh-jobs').listeners.click();
+  assert.notEqual(ui.get('transcript-panel').getAttribute('aria-busy'), 'true');
+});
+
+test('unchanged chunk progress does not repeatedly update the live announcement', async () => {
+  const job = {id:'processing',filename:'meeting.wav',status:'processing',progress:{completed_chunks:2,total_chunks:5}};
+  const ui = await workspace({jobs:[job]});
+  const progress = ui.get('chunk-progress');
+  let text = progress.textContent;
+  const updates = [];
+  Object.defineProperty(progress, 'textContent', {get:() => text, set:value => {text=value;updates.push(value);}});
+  await ui.get('refresh-jobs').listeners.click();
+  assert.equal(updates.length, 0, 'Unchanged polling must not re-announce progress');
+  ui.setJobs([{...job,progress:{completed_chunks:3,total_chunks:5}}]);
+  await ui.get('refresh-jobs').listeners.click();
+  assert.deepEqual(updates, ['3 of 5 chunks completed.']);
+});
 
 test('personal instructions load, save explicitly, and settings reset uses the saved text', async () => {
   const ui = await workspace({personalPrompt:'My saved instructions'});

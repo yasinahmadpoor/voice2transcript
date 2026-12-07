@@ -43,6 +43,7 @@ function resetSettings() {
   languageSelect.setValue($('language').value);
   meetingContext.reset(transcriptionDefaults.participants);
   showError('prompt-save-error');
+  $('prompt').removeAttribute('aria-invalid');
   updatePromptControls();
 }
 
@@ -62,6 +63,7 @@ function updatePromptControls(message = '') {
 $('prompt').addEventListener('input', () => {
   meetingContext.invalidatePreview();
   showError('prompt-save-error');
+  $('prompt').removeAttribute('aria-invalid');
   updatePromptControls();
 });
 $('save-prompt').addEventListener('click', () => savePromptPreference('PUT'));
@@ -73,6 +75,8 @@ async function savePromptPreference(method) {
   showError('prompt-save-error');
   if (method === 'PUT' && (!prompt.trim() || Array.from(prompt).length > promptPreferences.max_prompt_length)) {
     showError('prompt-save-error', `Enter instructions containing text, up to ${promptPreferences.max_prompt_length.toLocaleString()} characters.`);
+    $('prompt').setAttribute('aria-invalid', 'true');
+    $('prompt').focus();
     return;
   }
   const controller = new AbortController();
@@ -100,6 +104,7 @@ async function savePromptPreference(method) {
     // Edits made while a request was pending remain a one-off draft.
     if ($('prompt').value === prompt) {
       $('prompt').value = data.prompt;
+      $('prompt').removeAttribute('aria-invalid');
       meetingContext.invalidatePreview();
       message = method === 'PUT' ? 'Saved for future transcriptions.' : 'Default instructions restored for future transcriptions.';
     }
@@ -128,7 +133,12 @@ function showError(id, message = '') {
 async function errorMessage(response) {
   try {
     const data = await response.json();
-    return typeof data.detail === 'string' ? data.detail : 'Please check the form and try again.';
+    if (typeof data.detail === 'string') return data.detail;
+    if (Array.isArray(data.detail)) {
+      const messages = data.detail.map(item => item?.msg).filter(message => typeof message === 'string');
+      if (messages.length) return messages.join(' ');
+    }
+    return 'Please check the form and try again.';
   } catch {
     return `The server returned an error (${response.status}). Please try again.`;
   }
@@ -426,15 +436,21 @@ function renderHistory(jobs) {
   const signature = JSON.stringify([selectedJobId, jobs]);
   if (signature === historySignature) return;
   historySignature = signature;
+  const scrollTop = $('jobs-list').scrollTop;
+  const focusedJobId = document.activeElement?.getAttribute('data-job-id');
+  let focusedRow = null;
   $('jobs-list').replaceChildren();
   $('jobs-empty').hidden = jobs.length > 0;
   for (const job of jobs) {
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'job-row';
+    row.setAttribute('data-job-id', job.id);
+    row.title = job.filename;
     row.setAttribute('aria-current', String(job.id === selectedJobId));
     const name = document.createElement('span');
     name.className = 'job-name';
+    name.dir = 'auto';
     name.textContent = job.filename;
     const status = document.createElement('span');
     status.className = 'job-state';
@@ -449,7 +465,10 @@ function renderHistory(jobs) {
       viewJob(job).catch(error => showError('jobs-error', error.message));
     });
     $('jobs-list').append(row);
+    if (job.id === focusedJobId) focusedRow = row;
   }
+  $('jobs-list').scrollTop = scrollTop;
+  focusedRow?.focus({preventScroll:true});
 }
 
 async function viewJob(job) {
@@ -475,12 +494,13 @@ async function viewJob(job) {
   $('restart-job').hidden = !job?.retryable || !(job.progress?.completed_chunks > 0 || job.restart_required);
   const progress = job?.progress;
   $('chunk-progress').hidden = !(progress?.total_chunks > 0);
-  $('chunk-progress').textContent = progress?.total_chunks > 0 ? `${progress.completed_chunks} of ${progress.total_chunks} chunks completed. ${job.restart_required ? 'Restart from beginning to use the current configuration.' : 'Saved chunks will be reused when you resume.'}` : '';
+  const recoveryNote = job?.restart_required ? ' Restart from beginning to use the current configuration.' : job?.resumable ? ' Saved chunks will be reused when you resume.' : '';
+  const progressMessage = progress?.total_chunks > 0 ? `${progress.completed_chunks} of ${progress.total_chunks} chunks completed.${recoveryNote}` : '';
+  if ($('chunk-progress').textContent !== progressMessage) $('chunk-progress').textContent = progressMessage;
   $('cancelled-note').textContent = job?.retryable ? 'Your recording stays available for retry for 24 hours.' : 'To transcribe this recording again, upload the file once more.';
   $('result').hidden = !job || job.status !== 'completed' || loadedResultId !== job.id;
   $('result-badge').hidden = !job || job.status !== 'completed';
   $('job-actions').hidden = !job;
-  $('transcript-panel').setAttribute('aria-busy', String(Boolean(pending)));
   $('retry-job').hidden = !canRetry;
   $('delete-job').disabled = ['processing', 'cancelling'].includes(job?.status) || Boolean(deletionInFlight && deletionInFlight.id === job?.id);
   updateCancelButtons();
@@ -490,7 +510,8 @@ async function viewJob(job) {
   }
   $('selected-job-note').textContent = `Selected: ${job.filename}`;
   $('delete-job').textContent = 'Remove recording';
-  $('transcript-status').textContent = `${labelFor(job)} · ${job.filename}`;
+  const status = `${labelFor(job)} · ${job.filename}`;
+  if ($('transcript-status').textContent !== status) $('transcript-status').textContent = status;
   if (pending) {
     loadedResultId = null;
     $('processing-title').textContent = job.status === 'cancelling' ? 'Cancelling transcription…' : job.status === 'queued' ? 'Waiting for a transcription slot' : 'Finding the words…';
@@ -786,6 +807,7 @@ function resetWorkspace() {
   promptPreferences = null;
   transcriptionDefaults = null;
   showError('prompt-save-error');
+  $('prompt').removeAttribute('aria-invalid');
   resetExport();
   meetingContext.clear();
   $('meeting-description').value = '';
